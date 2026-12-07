@@ -1,5 +1,7 @@
 package com.github.paolo9688.libgdxleveleditor.model;
 
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
@@ -8,6 +10,7 @@ import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.Disposable;
 import com.badlogic.gdx.utils.ObjectMap;
+import com.github.paolo9688.libgdxleveleditor.io.ProjectLoader;
 
 /**
  * Catalogo standalone di Tile, Prop ed Entità.
@@ -91,6 +94,145 @@ public class AssetCatalog implements Disposable {
         buildBuiltInStarterEntities();
     }
 
+    /**
+     * Ricostruisce completamente il catalogo a partire da un {@link ProjectConfig},
+     * liberando le texture precedenti in modo sicuro.
+     */
+    public void reloadFromProject(ProjectConfig config, FileHandle projectDir) {
+        dispose();
+        boolean includeStarter = (config == null || config.includeBuiltInStarter);
+        if (includeStarter) {
+            buildBuiltInStarterTiles();
+            buildBuiltInStarterProps();
+        }
+        buildBuiltInStarterEntities();
+
+        if (config == null) return;
+        config.ensureArrays();
+
+        for (int i = 0; i < config.tilesets.size; i++) {
+            ProjectConfig.TilesetSource ts = config.tilesets.get(i);
+            FileHandle fh = ProjectLoader.resolveAssetPath(projectDir, ts.path);
+            importTileset(ts, fh);
+        }
+        for (int i = 0; i < config.props.size; i++) {
+            ProjectConfig.PropSource ps = config.props.get(i);
+            FileHandle fh = ProjectLoader.resolveAssetPath(projectDir, ps.path);
+            importProp(ps, fh);
+        }
+    }
+
+    /**
+     * Importa dinamicamente uno spritesheet PNG tagliandolo in tile secondo la griglia configurata.
+     *
+     * @return numero di tile importati (0 se file mancante o non valido)
+     */
+    public int importTileset(ProjectConfig.TilesetSource src, FileHandle file) {
+        if (src == null || file == null || !file.exists()) {
+            Gdx.app.error("ASSET_CATALOG", "Tileset PNG non trovato: " + (file != null ? file.path() : "null"));
+            return 0;
+        }
+        Pixmap pm = null;
+        try {
+            pm = new Pixmap(file);
+            int imgW = pm.getWidth();
+            int imgH = pm.getHeight();
+            int tw = Math.max(1, src.tileWidth);
+            int th = Math.max(1, src.tileHeight);
+            int margin = Math.max(0, src.margin);
+            int spacing = Math.max(0, src.spacing);
+
+            Texture tex = new Texture(pm);
+            tex.setFilter(TextureFilter.Nearest, TextureFilter.Nearest);
+            ownedTextures.add(tex);
+
+            String baseId = sanitizeId(src.id != null && !src.id.trim().isEmpty() ? src.id : src.name);
+            String category = (src.name != null && !src.name.trim().isEmpty()) ? src.name.trim() : baseId;
+
+            int imported = 0;
+            int row = 0;
+            for (int y = margin; y + th <= imgH; y += th + spacing) {
+                int col = 0;
+                for (int x = margin; x + tw <= imgW; x += tw + spacing) {
+                    if (!src.skipTransparent || !isRegionFullyTransparent(pm, x, y, tw, th)) {
+                        String tileId = baseId + "_" + col + "_" + row;
+                        String displayName = category + " [" + col + "," + row + "]";
+                        TextureRegion region = new TextureRegion(tex, x, y, tw, th);
+                        registerTile(tileId, displayName, category, region);
+                        imported++;
+                    }
+                    col++;
+                }
+                row++;
+            }
+            Gdx.app.log("ASSET_CATALOG", "Importati " + imported + " tile da " + file.name() + " (" + tw + "x" + th + ")");
+            return imported;
+        } catch (Exception e) {
+            Gdx.app.error("ASSET_CATALOG", "Errore import tileset " + file.path() + ": " + e.getMessage());
+            return 0;
+        } finally {
+            if (pm != null) pm.dispose();
+        }
+    }
+
+    /**
+     * Importa dinamicamente un singolo sprite PNG come Prop con collider configurabile.
+     *
+     * @return true se l'importazione è riuscita
+     */
+    public boolean importProp(ProjectConfig.PropSource src, FileHandle file) {
+        if (src == null || file == null || !file.exists()) {
+            Gdx.app.error("ASSET_CATALOG", "Prop PNG non trovato: " + (file != null ? file.path() : "null"));
+            return false;
+        }
+        try {
+            Texture tex = new Texture(file);
+            tex.setFilter(TextureFilter.Nearest, TextureFilter.Nearest);
+            ownedTextures.add(tex);
+
+            String propId = sanitizeId(src.id != null && !src.id.trim().isEmpty() ? src.id : src.name);
+            String displayName = (src.name != null && !src.name.trim().isEmpty()) ? src.name.trim() : propId;
+            float cw = src.colliderWidth > 0f ? src.colliderWidth : tex.getWidth();
+            float ch = src.colliderHeight > 0f ? src.colliderHeight : Math.max(8f, tex.getHeight() * 0.4f);
+
+            registerProp(new PropDef(
+                propId, displayName, new TextureRegion(tex),
+                src.colliderOffsetX, src.colliderOffsetY,
+                cw, ch, src.sortYOffset
+            ));
+            Gdx.app.log("ASSET_CATALOG", "Importato prop '" + displayName + "' (" + tex.getWidth() + "x" + tex.getHeight() + ")");
+            return true;
+        } catch (Exception e) {
+            Gdx.app.error("ASSET_CATALOG", "Errore import prop " + file.path() + ": " + e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Verifica se un sotto-rettangolo di un Pixmap ha tutti i pixel con alpha == 0.
+     */
+    public static boolean isRegionFullyTransparent(Pixmap pm, int rx, int ry, int rw, int rh) {
+        for (int y = ry; y < ry + rh; y++) {
+            for (int x = rx; x < rx + rw; x++) {
+                int pixel = pm.getPixel(x, y);
+                if ((pixel & 0x000000FF) != 0) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Normalizza un nome libero in un identificatore sicuro per JSON/ID.
+     */
+    public static String sanitizeId(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return "asset";
+        String s = raw.trim().toLowerCase().replaceAll("[^a-z0-9_]+", "_");
+        s = s.replaceAll("^_+|_+$", "");
+        return s.isEmpty() ? "asset" : s;
+    }
+
     private Texture createTextureFromPixmap(Pixmap pm) {
         Texture tex = new Texture(pm);
         tex.setFilter(TextureFilter.Nearest, TextureFilter.Nearest);
@@ -101,13 +243,27 @@ public class AssetCatalog implements Disposable {
 
     public void registerTile(String id, String displayName, String category, TextureRegion region) {
         TileDef def = new TileDef(id, displayName, category, region);
+        TileDef existing = tileMap.put(id, def);
+        if (existing != null) {
+            int idx = tiles.indexOf(existing, true);
+            if (idx >= 0) {
+                tiles.set(idx, def);
+                return;
+            }
+        }
         tiles.add(def);
-        tileMap.put(id, def);
     }
 
     public void registerProp(PropDef def) {
+        PropDef existing = propMap.put(def.id, def);
+        if (existing != null) {
+            int idx = props.indexOf(existing, true);
+            if (idx >= 0) {
+                props.set(idx, def);
+                return;
+            }
+        }
         props.add(def);
-        propMap.put(def.id, def);
     }
 
     public void registerEntity(EntityDef def) {

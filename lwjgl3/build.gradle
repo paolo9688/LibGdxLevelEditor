@@ -41,6 +41,13 @@ dependencies {
   }
   implementation "io.github.spair:imgui-java-natives-windows:$imguiVersion"
 
+  // Native OS File Dialogs (TinyFileDialogs)
+  implementation "org.lwjgl:lwjgl-tinyfd:$lwjgl3Version"
+  runtimeOnly "org.lwjgl:lwjgl-tinyfd:$lwjgl3Version:natives-windows"
+  runtimeOnly "org.lwjgl:lwjgl-tinyfd:$lwjgl3Version:natives-linux"
+  runtimeOnly "org.lwjgl:lwjgl-tinyfd:$lwjgl3Version:natives-macos"
+  runtimeOnly "org.lwjgl:lwjgl-tinyfd:$lwjgl3Version:natives-macos-arm64"
+
   if(enableGraalNative == 'true') {
     implementation "io.github.berstanio:gdx-svmhelper-backend-lwjgl3:$graalHelperVersion"
 

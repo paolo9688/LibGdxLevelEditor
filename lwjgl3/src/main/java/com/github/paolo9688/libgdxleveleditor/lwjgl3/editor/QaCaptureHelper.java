@@ -25,6 +25,15 @@ public class QaCaptureHelper {
         void toggleLayerVisibility(String layerName);
         void toggleGrid();
         void selectFirstProp();
+
+        // Fase 2 — Importatore Dinamico Asset & Project Workspace
+        default void openImportTilesetModal(String pngPath) {}
+        default void confirmImportTileset() {}
+        default void openImportPropModal(String pngPath) {}
+        default void confirmImportProp() {}
+        default void openProjectSettingsModal() {}
+        default void closeModals() {}
+        default void saveProjectTo(String path) {}
     }
 
     private final Deque<String> actionQueue = new ArrayDeque<>();
@@ -80,6 +89,20 @@ public class QaCaptureHelper {
             actions.toggleGrid();
         } else if ("SELECT_FIRST_PROP".equals(upper)) {
             actions.selectFirstProp();
+        } else if (upper.startsWith("OPEN_IMPORT_TILESET:")) {
+            actions.openImportTilesetModal(cmd.substring(20).trim());
+        } else if ("CONFIRM_IMPORT_TILESET".equals(upper)) {
+            actions.confirmImportTileset();
+        } else if (upper.startsWith("OPEN_IMPORT_PROP:")) {
+            actions.openImportPropModal(cmd.substring(17).trim());
+        } else if ("CONFIRM_IMPORT_PROP".equals(upper)) {
+            actions.confirmImportProp();
+        } else if ("OPEN_PROJECT_SETTINGS".equals(upper)) {
+            actions.openProjectSettingsModal();
+        } else if ("CLOSE_MODALS".equals(upper)) {
+            actions.closeModals();
+        } else if (upper.startsWith("SAVE_PROJECT:")) {
+            actions.saveProjectTo(cmd.substring(13).trim());
         } else if ("QUIT".equals(upper)) {
             Gdx.app.log("QA_CAPTURE", "Sequenza QA completata. Chiusura pulita.");
             Gdx.app.exit();

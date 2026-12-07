@@ -43,8 +43,8 @@ L'interfaccia utilizza **Dear ImGui** (`imgui-java`) con tema *Warm Dark Charcoa
 ## 3. Funzionalità Standalone (Roadmap di Sviluppo)
 
 ### Fase 1 — Migrazione & Pulizia Base Editor
-- [ ] Portare in `LibGdxLevelEditor` i componenti core agnostici (`LevelData`, `LevelLoader`, `LevelRenderer`, `ImGuiTheme`, `EditorIcons`, `QaCaptureHelper`, `LevelEditorScreen`) rimuovendo ogni dipendenza da `NewRPG` (`GameScreen`, `Player`, `Slime`, `Cute_Fantasy_Free`).
-- [ ] Configurare `lwjgl3/build.gradle` con `imgui-java` e task `run` / `construo` per distribuzione standalone.
+- [x] Portare in `LibGdxLevelEditor` i componenti core agnostici (`LevelData`, `LevelLoader`, `LevelRenderer`, `ImGuiTheme`, `EditorIcons`, `QaCaptureHelper`, `LevelEditorScreen`) rimuovendo ogni dipendenza da `NewRPG` (`GameScreen`, `Player`, `Slime`, `Cute_Fantasy_Free`).
+- [x] Configurare `lwjgl3/build.gradle` con `imgui-java` e task `run` / `construo` per distribuzione standalone.
 
 ### Fase 2 — Importatore Dinamico Asset & Project Workspace
 - [ ] **`ProjectConfig` (`project.editor.json`)**: memorizza i tileset importati (`path`, `tileWidth`, `tileHeight`), i prop (`path`, `collider`), gli Entity Template e il `runCommand` opzionale.
