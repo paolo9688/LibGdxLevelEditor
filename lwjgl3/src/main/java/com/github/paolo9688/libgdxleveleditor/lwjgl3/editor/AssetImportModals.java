@@ -432,25 +432,48 @@ public class AssetImportModals implements Disposable {
 
             boolean removedAny = false;
             if (cfg != null) {
-                if (ImGui.beginChild("##ProjectAssetsList", 460f, 120f, true)) {
-                    ImGui.text("Tilesets (" + cfg.tilesets.size + "):");
+                if (ImGui.beginChild("##ProjectAssetsList", 470f, 130f, true)) {
+                    float removeBtnW = 72f;
+                    float availW = ImGui.getContentRegionAvailX();
+                    float labelMaxW = Math.max(120f, availW - removeBtnW - 12f);
+
+                    ImGui.textColored(0.85f, 0.86f, 0.90f, 1f, "Tilesets (" + cfg.tilesets.size + "):");
+                    if (cfg.tilesets.size == 0) {
+                        ImGui.textDisabled("  (nessun tileset importato)");
+                    }
                     for (int i = 0; i < cfg.tilesets.size; i++) {
                         ProjectConfig.TilesetSource ts = cfg.tilesets.get(i);
-                        ImGui.bulletText(ts.name + " (" + ts.tileWidth + "x" + ts.tileHeight + ") - " + ts.path);
+                        String shortFile = extractFileName(ts.path);
+                        String label = ellipsizeText(ts.name + " (" + ts.tileWidth + "x" + ts.tileHeight + ")  -  " + shortFile, labelMaxW);
+                        ImGui.alignTextToFramePadding();
+                        ImGui.bullet();
                         ImGui.sameLine();
-                        if (ImGui.smallButton("Rimuovi##rmTs" + i)) {
+                        ImGui.text(label);
+                        if (ImGui.isItemHovered()) ImGui.setTooltip(ts.path);
+                        ImGui.sameLine(availW - removeBtnW);
+                        if (ImGui.button("Rimuovi##rmTs" + i, removeBtnW, 22f)) {
                             cfg.tilesets.removeIndex(i);
                             removedAny = true;
                             break;
                         }
                     }
+
                     ImGui.spacing();
-                    ImGui.text("Props (" + cfg.props.size + "):");
+                    ImGui.textColored(0.85f, 0.86f, 0.90f, 1f, "Props (" + cfg.props.size + "):");
+                    if (cfg.props.size == 0) {
+                        ImGui.textDisabled("  (nessun prop importato)");
+                    }
                     for (int i = 0; i < cfg.props.size; i++) {
                         ProjectConfig.PropSource ps = cfg.props.get(i);
-                        ImGui.bulletText(ps.name + " - " + ps.path);
+                        String shortFile = extractFileName(ps.path);
+                        String label = ellipsizeText(ps.name + "  -  " + shortFile, labelMaxW);
+                        ImGui.alignTextToFramePadding();
+                        ImGui.bullet();
                         ImGui.sameLine();
-                        if (ImGui.smallButton("Rimuovi##rmPr" + i)) {
+                        ImGui.text(label);
+                        if (ImGui.isItemHovered()) ImGui.setTooltip(ps.path);
+                        ImGui.sameLine(availW - removeBtnW);
+                        if (ImGui.button("Rimuovi##rmPr" + i, removeBtnW, 22f)) {
                             cfg.props.removeIndex(i);
                             removedAny = true;
                             break;
@@ -626,6 +649,30 @@ public class AssetImportModals implements Disposable {
             prPreviewTex = null;
         }
         prPreviewLoadedPath = "";
+    }
+
+    private static String extractFileName(String path) {
+        if (path == null || path.trim().isEmpty()) return "";
+        String norm = path.replace('\\', '/');
+        int slash = norm.lastIndexOf('/');
+        return slash >= 0 ? norm.substring(slash + 1) : norm;
+    }
+
+    private static String ellipsizeText(String text, float maxWidthPx) {
+        if (text == null) return "";
+        if (ImGui.calcTextSize(text).x <= maxWidthPx) return text;
+        String suffix = "...";
+        int lo = 0;
+        int hi = text.length();
+        while (lo < hi) {
+            int mid = (lo + hi + 1) / 2;
+            if (ImGui.calcTextSize(text.substring(0, mid) + suffix).x <= maxWidthPx) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        return text.substring(0, Math.max(0, lo)) + suffix;
     }
 
     public boolean isAnyModalOpen() {

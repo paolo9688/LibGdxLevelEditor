@@ -19,6 +19,7 @@ public class ProjectLoader {
     private static Json createJson() {
         Json json = new Json();
         json.setOutputType(JsonWriter.OutputType.json);
+        json.setUsePrototypes(false);
         json.setIgnoreUnknownFields(true);
         return json;
     }
