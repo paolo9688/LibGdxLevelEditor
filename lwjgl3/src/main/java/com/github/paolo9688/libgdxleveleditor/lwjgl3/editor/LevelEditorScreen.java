@@ -33,6 +33,7 @@ import imgui.type.ImString;
 import java.io.File;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.List;
 
 /**
  * Schermata principale di LibGdxLevelEditor (Minimal Canvas + Dear ImGui).
@@ -70,6 +71,8 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
     private final LevelRenderer levelRenderer;
     private final AssetImportModals assetModals;
     private final EntityTemplateModal entityTemplateModal;
+    private final ExternalProcessRunner externalRunner = new ExternalProcessRunner();
+    private boolean showRunOutputWindow = false;
 
     private ProjectConfig projectConfig = new ProjectConfig("Starter Workspace");
     private FileHandle projectFile = null;
@@ -266,6 +269,7 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
         buildLeftSidebar();
         buildFloatingTopToolbar();
         buildFloatingInspector();
+        buildRunOutputWindow();
         buildBottomRightStatusPill();
         buildModals();
 
@@ -908,11 +912,23 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
 
     private void triggerExternalRun() {
         saveCurrentLevel();
-        if (projectConfig != null && projectConfig.runCommand != null && !projectConfig.runCommand.trim().isEmpty()) {
-            showToast("Salvato! Run Command pronto (esecuzione in Fase 4)");
-        } else {
-            showToast("Salvato! Configura Run Command in File > Project Settings");
+        if (projectConfig == null || projectConfig.runCommand == null || projectConfig.runCommand.trim().isEmpty()) {
+            assetModals.openProjectSettings();
+            showToast("Configura Run Command in Project Settings");
+            return;
         }
+        FileHandle mapFile = resolveMapFile(currentFilePath);
+        String mapAbs = mapFile.file().getAbsolutePath();
+        String projDirAbs = getProjectDirectory().file().getAbsolutePath();
+        showRunOutputWindow = true;
+        boolean ok = externalRunner.launch(
+            projectConfig.runCommand,
+            projectConfig.runWorkingDir,
+            mapAbs,
+            level.name,
+            projDirAbs
+        );
+        showToast(ok ? "Play Test avviato!" : "Errore avvio Run Command");
     }
 
     private void openNewProjectDialog() {
@@ -1056,6 +1072,9 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
                 if (ImGui.menuItem("Snap to Grid (16px)", "Shift=Free", snapToGrid)) snapToGrid = !snapToGrid;
                 if (ImGui.menuItem("Show Collisions", "C", level.hasAnyVisibleCollisionLayer())) {
                     level.toggleAllCollisionLayers();
+                }
+                if (ImGui.menuItem("Run Output Console", null, showRunOutputWindow)) {
+                    showRunOutputWindow = !showRunOutputWindow;
                 }
                 ImGui.separator();
                 if (ImGui.menuItem("Reset Camera / Zoom")) resetCameraToMapCenter();
@@ -1538,6 +1557,64 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
         if (!openFlag.get()) inspectorOpen = false;
     }
 
+    private void buildRunOutputWindow() {
+        if (!showRunOutputWindow) return;
+
+        float winW = Gdx.graphics.getWidth();
+        float winH = Gdx.graphics.getHeight();
+        float panelW = Math.min(580f, Math.max(360f, winW - SIDEBAR_WIDTH - 40f));
+        float panelH = 195f;
+        ImGui.setNextWindowPos(SIDEBAR_WIDTH + 14f, winH - 14f, ImGuiCond.FirstUseEver, 0f, 1f);
+        ImGui.setNextWindowSize(panelW, panelH, ImGuiCond.FirstUseEver);
+        ImGui.setNextWindowBgAlpha(0.95f);
+
+        ImBoolean openFlag = new ImBoolean(true);
+        if (ImGui.begin("Run Output##ExternalRunner", openFlag, ImGuiWindowFlags.NoCollapse)) {
+            boolean running = externalRunner.isRunning();
+            Integer exitCode = externalRunner.getLastExitCode();
+
+            if (running) {
+                ImGui.textColored(0.95f, 0.72f, 0.25f, 1f, "[RUNNING]");
+            } else if (exitCode != null && exitCode == 0) {
+                ImGui.textColored(0.22f, 0.78f, 0.45f, 1f, "[EXIT 0]");
+            } else if (exitCode != null) {
+                ImGui.textColored(0.94f, 0.34f, 0.32f, 1f, "[EXIT " + exitCode + "]");
+            } else {
+                ImGui.textDisabled("[IDLE]");
+            }
+
+            ImGui.sameLine();
+            if (running) {
+                ImGuiTheme.pushDangerButton();
+                if (ImGui.smallButton("Stop")) externalRunner.stop();
+                ImGuiTheme.popDangerButton();
+            } else {
+                if (ImGui.smallButton("Re-Run (F5)")) triggerExternalRun();
+            }
+            ImGui.sameLine();
+            if (ImGui.smallButton("Clear")) externalRunner.clearLogs();
+
+            ImGui.separator();
+            if (ImGui.beginChild("##RunLogsScroll", 0f, 0f, true)) {
+                List<String> lines = externalRunner.snapshotLogs();
+                if (lines.isEmpty()) {
+                    ImGui.textDisabled("Nessun output ancora. Premi F5 o Run per avviare il comando esterno.");
+                } else {
+                    for (int i = 0; i < lines.size(); i++) {
+                        ImGui.textUnformatted(lines.get(i));
+                    }
+                    if (ImGui.getScrollY() >= ImGui.getScrollMaxY() - 20f) {
+                        ImGui.setScrollHereY(1.0f);
+                    }
+                }
+            }
+            ImGui.endChild();
+        }
+        ImGui.end();
+
+        if (!openFlag.get()) showRunOutputWindow = false;
+    }
+
     private void buildBottomRightStatusPill() {
         float winW = Gdx.graphics.getWidth();
         float winH = Gdx.graphics.getHeight();
@@ -1882,7 +1959,25 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
     }
 
     @Override
+    public void setRunCommand(String command) {
+        if (projectConfig != null) {
+            projectConfig.runCommand = command != null ? command : "";
+        }
+    }
+
+    @Override
+    public void triggerRunCommand() {
+        triggerExternalRun();
+    }
+
+    @Override
+    public void closeRunConsole() {
+        showRunOutputWindow = false;
+    }
+
+    @Override
     public void dispose() {
+        externalRunner.dispose();
         assetModals.dispose();
         batch.dispose();
         shapeRenderer.dispose();
