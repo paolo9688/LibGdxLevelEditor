@@ -40,6 +40,8 @@ dependencies {
     exclude group: 'org.lwjgl'
   }
   implementation "io.github.spair:imgui-java-natives-windows:$imguiVersion"
+  implementation "io.github.spair:imgui-java-natives-linux:$imguiVersion"
+  implementation "io.github.spair:imgui-java-natives-macos:$imguiVersion"
 
   // Native OS File Dialogs (TinyFileDialogs)
   implementation "org.lwjgl:lwjgl-tinyfd:$lwjgl3Version"
