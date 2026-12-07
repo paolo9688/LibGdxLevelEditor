@@ -34,6 +34,16 @@ public class QaCaptureHelper {
         default void openProjectSettingsModal() {}
         default void closeModals() {}
         default void saveProjectTo(String path) {}
+
+        // Fase 3 — Layer Dinamici & Entity Templates
+        default void addDynamicLayer(String name, String type) {}
+        default void moveLayerUp(int index) {}
+        default void moveLayerDown(int index) {}
+        default void renameLayer(int index, String newName) {}
+        default void openEntityTemplatesModal() {}
+        default void addEntityTemplate(String name, String hexColor, String shape, String propsSpec) {}
+        default void selectFirstEntity() {}
+        default void setSelectedEntityProperty(String key, String value) {}
     }
 
     private final Deque<String> actionQueue = new ArrayDeque<>();
@@ -103,6 +113,34 @@ public class QaCaptureHelper {
             actions.closeModals();
         } else if (upper.startsWith("SAVE_PROJECT:")) {
             actions.saveProjectTo(cmd.substring(13).trim());
+        } else if (upper.startsWith("ADD_LAYER:")) {
+            String[] parts = cmd.substring(10).split("\\|");
+            if (parts.length >= 2) actions.addDynamicLayer(parts[0].trim(), parts[1].trim());
+        } else if (upper.startsWith("MOVE_LAYER_UP:")) {
+            try { actions.moveLayerUp(Integer.parseInt(cmd.substring(14).trim())); } catch (NumberFormatException ignored) {}
+        } else if (upper.startsWith("MOVE_LAYER_DOWN:")) {
+            try { actions.moveLayerDown(Integer.parseInt(cmd.substring(16).trim())); } catch (NumberFormatException ignored) {}
+        } else if (upper.startsWith("RENAME_LAYER:")) {
+            String[] parts = cmd.substring(13).split("\\|");
+            if (parts.length >= 2) {
+                try { actions.renameLayer(Integer.parseInt(parts[0].trim()), parts[1].trim()); } catch (NumberFormatException ignored) {}
+            }
+        } else if ("OPEN_ENTITY_TEMPLATES".equals(upper)) {
+            actions.openEntityTemplatesModal();
+        } else if (upper.startsWith("ADD_ENTITY_TEMPLATE:")) {
+            String[] parts = cmd.substring(20).split("\\|");
+            if (parts.length >= 3) {
+                String propsSpec = parts.length >= 4 ? parts[3].trim() : "";
+                actions.addEntityTemplate(parts[0].trim(), parts[1].trim(), parts[2].trim(), propsSpec);
+            }
+        } else if ("SELECT_FIRST_ENTITY".equals(upper)) {
+            actions.selectFirstEntity();
+        } else if (upper.startsWith("SET_ENTITY_PROP:")) {
+            String kv = cmd.substring(16).trim();
+            int eq = kv.indexOf('=');
+            if (eq > 0) {
+                actions.setSelectedEntityProperty(kv.substring(0, eq).trim(), kv.substring(eq + 1).trim());
+            }
         } else if ("QUIT".equals(upper)) {
             Gdx.app.log("QA_CAPTURE", "Sequenza QA completata. Chiusura pulita.");
             Gdx.app.exit();

@@ -85,19 +85,28 @@ public class LevelLoader {
                 level.setPathTile(x, y, "water");
             }
         }
-        level.collisions.add(new LevelData.CollisionBox(9 * 16f, 9 * 16f, 7 * 16f, 7 * 16f));
+        level.getPrimaryCollisions().add(new LevelData.CollisionBox(9 * 16f, 9 * 16f, 7 * 16f, 7 * 16f));
 
         // Prop dimostrativi
-        level.props.add(new LevelData.PropPlacement("house", 26 * 16f, 18 * 16f, true));
-        level.props.add(new LevelData.PropPlacement("crate", 24 * 16f, 18 * 16f, true));
-        level.props.add(new LevelData.PropPlacement("tree", 11 * 16f, 19 * 16f, true));
-        level.props.add(new LevelData.PropPlacement("tree", 31 * 16f, 11 * 16f, true));
-        level.props.add(new LevelData.PropPlacement("rock", 16 * 16f, 22 * 16f, true));
+        level.getPrimaryProps().add(new LevelData.PropPlacement("house", 26 * 16f, 18 * 16f, true));
+        level.getPrimaryProps().add(new LevelData.PropPlacement("crate", 24 * 16f, 18 * 16f, true));
+        level.getPrimaryProps().add(new LevelData.PropPlacement("tree", 11 * 16f, 19 * 16f, true));
+        level.getPrimaryProps().add(new LevelData.PropPlacement("tree", 31 * 16f, 11 * 16f, true));
+        level.getPrimaryProps().add(new LevelData.PropPlacement("rock", 16 * 16f, 22 * 16f, true));
 
-        // Entità starter
-        level.entities.add(new LevelData.EntitySpawn("player_spawn", 20 * 16f, 14 * 16f));
-        level.entities.add(new LevelData.EntitySpawn("enemy_spawn", 29 * 16f, 10 * 16f));
-        level.entities.add(new LevelData.EntitySpawn("npc_spawn", 23 * 16f, 16 * 16f));
+        // Entità starter con proprietà custom esemplificative
+        LevelData.EntitySpawn player = new LevelData.EntitySpawn("player_spawn", 20 * 16f, 14 * 16f);
+        player.setProperty("facing", "down");
+        level.getPrimaryEntities().add(player);
+
+        LevelData.EntitySpawn enemy = new LevelData.EntitySpawn("enemy_spawn", 29 * 16f, 10 * 16f);
+        enemy.setProperty("hp", "30");
+        enemy.setProperty("ai", "patrol");
+        level.getPrimaryEntities().add(enemy);
+
+        LevelData.EntitySpawn npc = new LevelData.EntitySpawn("npc_spawn", 23 * 16f, 16 * 16f);
+        npc.setProperty("dialogId", "intro_01");
+        level.getPrimaryEntities().add(npc);
 
         return level;
     }
