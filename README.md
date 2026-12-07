@@ -2,6 +2,8 @@
 
 A lightweight, standalone, open-source **2D Level Editor** built with **LibGDX + Dear ImGui** (`Minimal Canvas` UI), designed as a fast, modern alternative to Tiled/LDtk for 2D indie games.
 
+![LibGdxLevelEditor Minimal Canvas UI](https://github.com/paolo9688/LibGdxLevelEditor/blob/qa-artifacts/issues/7/le_issue7_standalone_jar.png?raw=true)
+
 ---
 
 ## Features
