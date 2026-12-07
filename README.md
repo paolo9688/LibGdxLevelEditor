@@ -90,3 +90,11 @@ bundle.dispose();
 | `Del` | Delete selected Prop / Entity / Collision |
 | `F5` | Save & execute External Play / Run Command |
 | `F12` | Capture PNG screenshot |
+
+---
+
+## License
+
+Copyright 2026 Paolo Prazzoli
+
+Licensed under the **Apache License, Version 2.0** — see the [LICENSE](LICENSE) file for details.
