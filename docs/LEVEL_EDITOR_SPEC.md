@@ -47,8 +47,8 @@ L'interfaccia utilizza **Dear ImGui** (`imgui-java`) con tema *Warm Dark Charcoa
 - [x] Configurare `lwjgl3/build.gradle` con `imgui-java` e task `run` / `construo` per distribuzione standalone.
 
 ### Fase 2 — Importatore Dinamico Asset & Project Workspace
-- [ ] **`ProjectConfig` (`project.editor.json`)**: memorizza i tileset importati (`path`, `tileWidth`, `tileHeight`), i prop (`path`, `collider`), gli Entity Template e il `runCommand` opzionale.
-- [ ] **File Picker nativo (`TinyFileDialogs` LWJGL3)**: importare qualsiasi `.png` dal disco come **Tileset** (slicing automatico in griglia `16x16`, `32x32`, ecc.) o come **Prop** (con editor rettangolo collider).
+- [x] **`ProjectConfig` (`project.editor.json`)**: memorizza i tileset importati (`path`, `tileWidth`, `tileHeight`), i prop (`path`, `collider`), gli Entity Template e il `runCommand` opzionale.
+- [x] **File Picker nativo (`TinyFileDialogs` LWJGL3)**: importare qualsiasi `.png` dal disco come **Tileset** (slicing automatico in griglia `16x16`, `32x32`, ecc.) o come **Prop** (con editor rettangolo collider).
 
 ### Fase 3 — Layer Dinamici & Entity Template
 - [ ] Layer dinamici creabili, rinominabili, riordinabili ed eliminabili (`Tile Layer`, `Prop Layer`, `Collision Layer`, `Entity Layer`).

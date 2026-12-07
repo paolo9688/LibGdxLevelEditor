@@ -40,17 +40,6 @@ import java.util.Deque;
  */
 public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.EditorActions {
 
-    public enum Layer {
-        GROUND("Ground"),
-        PATHS("Paths & Water"),
-        PROPS("Props (Y-Sort)"),
-        COLLISIONS("Collisions"),
-        ENTITIES("Entities");
-
-        public final String label;
-        Layer(String label) { this.label = label; }
-    }
-
     public enum Tool {
         BRUSH("Brush", "B"),
         FILL("Fill", "F"),
@@ -68,9 +57,10 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
 
     private enum SelectionKind { NONE, PROP, ENTITY, COLLISION }
 
-    private static final float SIDEBAR_WIDTH = 270f;
+    private static final float SIDEBAR_WIDTH = 278f;
     private static final float MENU_BAR_HEIGHT = 24f;
     private static final int MAX_UNDO = 40;
+    private static final String[] LAYER_TYPE_LABELS = { "Tile Layer", "Prop Layer", "Collision Layer", "Entity Layer" };
 
     private final LevelEditorApp app;
     private final OrthographicCamera camera;
@@ -79,6 +69,7 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
     private final AssetCatalog catalog;
     private final LevelRenderer levelRenderer;
     private final AssetImportModals assetModals;
+    private final EntityTemplateModal entityTemplateModal;
 
     private ProjectConfig projectConfig = new ProjectConfig("Starter Workspace");
     private FileHandle projectFile = null;
@@ -86,9 +77,8 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
     private String currentFilePath = LevelLoader.DEFAULT_LEVEL_PATH;
     private boolean dirty = false;
 
-    private Layer activeLayer = Layer.GROUND;
+    private int activeLayerIndex = 0;
     private Tool activeTool = Tool.BRUSH;
-    private final boolean[] layerVisible = { true, true, true, true, true };
     private boolean showGrid = true;
     private boolean snapToGrid = true;
 
@@ -98,6 +88,7 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
     private int activePaletteTab = 0; // 0=Tiles, 1=Props, 2=Entities
 
     private SelectionKind selectionKind = SelectionKind.NONE;
+    private int selectedLayerIndex = -1;
     private int selectedIndex = -1;
     private boolean inspectorOpen = true;
     private boolean draggingSelection = false;
@@ -123,9 +114,14 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
     private boolean showOpenMapPopup = false;
     private boolean showSaveAsPopup = false;
     private boolean showResizePopup = false;
+    private boolean showAddLayerPopup = false;
+    private boolean showRenameLayerPopup = false;
     private final ImString modalNameInput = new ImString("level_1", 64);
     private final ImInt modalWidthInput = new ImInt(40);
     private final ImInt modalHeightInput = new ImInt(30);
+    private final ImString newLayerNameInput = new ImString("Decor", 48);
+    private final ImInt newLayerTypeIdx = new ImInt(0);
+    private final ImString renameLayerInput = new ImString("", 48);
     private String statusToast = "";
     private float statusToastTimer = 0f;
 
@@ -134,6 +130,8 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
     private final ImFloat inspW = new ImFloat();
     private final ImFloat inspH = new ImFloat();
     private final ImBoolean inspSolid = new ImBoolean();
+    private final ImString inspNewPropKey = new ImString("", 48);
+    private final ImString inspNewPropVal = new ImString("", 96);
 
     public LevelEditorScreen(LevelEditorApp app) {
         this.app = app;
@@ -151,7 +149,7 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
             public void onTilesetImported(String firstTileId, int count, String name) {
                 if (firstTileId != null) selectedTileId = firstTileId;
                 activePaletteTab = 0;
-                if (activeLayer != Layer.GROUND && activeLayer != Layer.PATHS) activeLayer = Layer.GROUND;
+                selectFirstLayerOfTypeIfNeeded(LevelData.LayerType.TILE);
                 activeTool = Tool.BRUSH;
                 saveProjectIfBound();
                 showToast("Importati " + count + " tile da " + name);
@@ -161,7 +159,7 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
             public void onPropImported(String propId, String name) {
                 selectedPropId = propId;
                 activePaletteTab = 1;
-                activeLayer = Layer.PROPS;
+                selectFirstLayerOfTypeIfNeeded(LevelData.LayerType.PROP);
                 activeTool = Tool.BRUSH;
                 saveProjectIfBound();
                 showToast("Importato prop: " + name);
@@ -177,9 +175,54 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
                 if (toastMessage != null && !toastMessage.isEmpty()) showToast(toastMessage);
             }
         });
+        this.entityTemplateModal = new EntityTemplateModal(new EntityTemplateModal.Callbacks() {
+            @Override public ProjectConfig getProjectConfig() { return projectConfig; }
+            @Override public AssetCatalog getCatalog() { return catalog; }
+
+            @Override
+            public void onTemplatesChanged(String selectEntityId, String toastMessage) {
+                if (selectEntityId == null) {
+                    catalog.reloadFromProject(projectConfig, getProjectDirectory());
+                } else {
+                    selectedEntityId = selectEntityId;
+                    activePaletteTab = 2;
+                    selectFirstLayerOfTypeIfNeeded(LevelData.LayerType.ENTITY);
+                    activeTool = Tool.BRUSH;
+                }
+                ensureValidPaletteSelections();
+                saveProjectIfBound();
+                if (toastMessage != null && !toastMessage.isEmpty()) showToast(toastMessage);
+            }
+        });
 
         this.level = LevelLoader.loadDefaultOrCreate();
         resetCameraToMapCenter();
+    }
+
+    private LevelData.MapLayer getActiveLayer() {
+        level.ensureArrays();
+        if (activeLayerIndex < 0 || activeLayerIndex >= level.layers.size) {
+            activeLayerIndex = 0;
+        }
+        return level.layers.get(activeLayerIndex);
+    }
+
+    private void selectFirstLayerOfTypeIfNeeded(LevelData.LayerType type) {
+        LevelData.MapLayer cur = getActiveLayer();
+        if (cur.type == type) return;
+        for (int i = 0; i < level.layers.size; i++) {
+            if (level.layers.get(i).type == type) {
+                activeLayerIndex = i;
+                return;
+            }
+        }
+    }
+
+    private void syncPaletteTabToLayer(LevelData.MapLayer layer) {
+        if (layer == null) return;
+        if (layer.type == LevelData.LayerType.TILE) activePaletteTab = 0;
+        else if (layer.type == LevelData.LayerType.PROP) activePaletteTab = 1;
+        else if (layer.type == LevelData.LayerType.ENTITY) activePaletteTab = 2;
     }
 
     private void resetCameraToMapCenter() {
@@ -249,15 +292,16 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
 
         batch.setProjectionMatrix(camera.combined);
         batch.begin();
-        levelRenderer.renderTileLayers(batch, level, camera,
-            layerVisible[Layer.GROUND.ordinal()],
-            layerVisible[Layer.PATHS.ordinal()]);
-
-        if (layerVisible[Layer.PROPS.ordinal()]) {
-            levelRenderer.renderPropsSorted(batch, level);
-        }
-        if (layerVisible[Layer.ENTITIES.ordinal()]) {
-            renderEntities();
+        for (int i = 0; i < level.layers.size; i++) {
+            LevelData.MapLayer layer = level.layers.get(i);
+            if (!layer.visible) continue;
+            if (layer.type == LevelData.LayerType.TILE) {
+                levelRenderer.renderTileLayer(batch, level, layer, camera);
+            } else if (layer.type == LevelData.LayerType.PROP) {
+                levelRenderer.renderPropLayerSorted(batch, layer);
+            } else if (layer.type == LevelData.LayerType.ENTITY) {
+                renderEntityLayer(layer);
+            }
         }
         renderGhostPreview();
         batch.end();
@@ -266,16 +310,17 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
         Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
 
         renderGridAndBounds();
-        if (layerVisible[Layer.COLLISIONS.ordinal()]) {
+        if (level.hasAnyVisibleCollisionLayer()) {
             renderCollisionsOverlay();
         }
         renderSelectionOverlay();
         Gdx.gl.glDisable(GL20.GL_BLEND);
     }
 
-    private void renderEntities() {
-        for (int i = 0; i < level.entities.size; i++) {
-            LevelData.EntitySpawn e = level.entities.get(i);
+    private void renderEntityLayer(LevelData.MapLayer layer) {
+        if (layer == null || layer.entities == null) return;
+        for (int i = 0; i < layer.entities.size; i++) {
+            LevelData.EntitySpawn e = layer.entities.get(i);
             AssetCatalog.EntityDef def = catalog.getEntity(e.type);
             if (def != null) {
                 batch.draw(def.icon, e.x - def.drawWidth / 2f, e.y - def.drawHeight / 2f, def.drawWidth, def.drawHeight);
@@ -286,23 +331,24 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
     private void renderGhostPreview() {
         if (ImGui.getIO().getWantCaptureMouse() || panning || activeTool != Tool.BRUSH) return;
 
+        LevelData.MapLayer active = getActiveLayer();
         float oldColor = batch.getPackedColor();
         batch.setColor(1f, 1f, 1f, 0.55f);
 
         int ts = level.tileSize;
-        if (activeLayer == Layer.GROUND || activeLayer == Layer.PATHS) {
+        if (active.type == LevelData.LayerType.TILE) {
             if (level.inBounds(hoverTileX, hoverTileY)) {
                 AssetCatalog.TileDef tile = catalog.getTile(selectedTileId);
                 if (tile != null) batch.draw(tile.region, hoverTileX * ts, hoverTileY * ts, ts, ts);
             }
-        } else if (activeLayer == Layer.PROPS) {
+        } else if (active.type == LevelData.LayerType.PROP) {
             AssetCatalog.PropDef prop = catalog.getProp(selectedPropId);
             if (prop != null) {
                 float px = getPlacementCoord(mouseWorld.x - prop.width / 2f);
                 float py = getPlacementCoord(mouseWorld.y - prop.height / 2f);
                 batch.draw(prop.region, px, py, prop.width, prop.height);
             }
-        } else if (activeLayer == Layer.ENTITIES) {
+        } else if (active.type == LevelData.LayerType.ENTITY) {
             AssetCatalog.EntityDef ent = catalog.getEntity(selectedEntityId);
             if (ent != null) {
                 float ex = getPlacementCoord(mouseWorld.x);
@@ -332,7 +378,7 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
         shapeRenderer.rect(0, 0, mapW, mapH);
 
         if (!ImGui.getIO().getWantCaptureMouse() && level.inBounds(hoverTileX, hoverTileY)
-            && (activeLayer == Layer.GROUND || activeLayer == Layer.PATHS)
+            && getActiveLayer().type == LevelData.LayerType.TILE
             && (activeTool == Tool.BRUSH || activeTool == Tool.FILL || activeTool == Tool.ERASER)) {
             shapeRenderer.setColor(activeTool == Tool.ERASER ? Color.SALMON : Color.GOLD);
             shapeRenderer.rect(hoverTileX * ts, hoverTileY * ts, ts, ts);
@@ -345,16 +391,23 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
         shapeRenderer.begin(ShapeRenderer.ShapeType.Filled);
         shapeRenderer.setColor(0.92f, 0.22f, 0.22f, 0.24f);
 
-        for (int i = 0; i < level.collisions.size; i++) {
-            LevelData.CollisionBox c = level.collisions.get(i);
-            shapeRenderer.rect(c.x, c.y, c.w, c.h);
-        }
-        for (int i = 0; i < level.props.size; i++) {
-            LevelData.PropPlacement p = level.props.get(i);
-            if (!p.solid) continue;
-            AssetCatalog.PropDef def = catalog.getProp(p.type);
-            if (def != null && def.colliderWidth > 0 && def.colliderHeight > 0) {
-                shapeRenderer.rect(p.x + def.colliderOffsetX, p.y + def.colliderOffsetY, def.colliderWidth, def.colliderHeight);
+        for (int li = 0; li < level.layers.size; li++) {
+            LevelData.MapLayer layer = level.layers.get(li);
+            if (!layer.visible) continue;
+            if (layer.type == LevelData.LayerType.COLLISION && layer.collisions != null) {
+                for (int i = 0; i < layer.collisions.size; i++) {
+                    LevelData.CollisionBox c = layer.collisions.get(i);
+                    shapeRenderer.rect(c.x, c.y, c.w, c.h);
+                }
+            } else if (layer.type == LevelData.LayerType.PROP && layer.props != null) {
+                for (int i = 0; i < layer.props.size; i++) {
+                    LevelData.PropPlacement p = layer.props.get(i);
+                    if (!p.solid) continue;
+                    AssetCatalog.PropDef def = catalog.getProp(p.type);
+                    if (def != null && def.colliderWidth > 0 && def.colliderHeight > 0) {
+                        shapeRenderer.rect(p.x + def.colliderOffsetX, p.y + def.colliderOffsetY, def.colliderWidth, def.colliderHeight);
+                    }
+                }
             }
         }
         if (drawingCollision) {
@@ -368,42 +421,56 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
         shapeRenderer.end();
 
         shapeRenderer.begin(ShapeRenderer.ShapeType.Line);
-        shapeRenderer.setColor(0.98f, 0.30f, 0.26f, 0.85f);
-        for (int i = 0; i < level.collisions.size; i++) {
-            LevelData.CollisionBox c = level.collisions.get(i);
-            shapeRenderer.rect(c.x, c.y, c.w, c.h);
-        }
-        shapeRenderer.setColor(0.98f, 0.55f, 0.25f, 0.65f);
-        for (int i = 0; i < level.props.size; i++) {
-            LevelData.PropPlacement p = level.props.get(i);
-            if (!p.solid) continue;
-            AssetCatalog.PropDef def = catalog.getProp(p.type);
-            if (def != null && def.colliderWidth > 0 && def.colliderHeight > 0) {
-                shapeRenderer.rect(p.x + def.colliderOffsetX, p.y + def.colliderOffsetY, def.colliderWidth, def.colliderHeight);
+        for (int li = 0; li < level.layers.size; li++) {
+            LevelData.MapLayer layer = level.layers.get(li);
+            if (!layer.visible) continue;
+            if (layer.type == LevelData.LayerType.COLLISION && layer.collisions != null) {
+                shapeRenderer.setColor(0.98f, 0.30f, 0.26f, 0.85f);
+                for (int i = 0; i < layer.collisions.size; i++) {
+                    LevelData.CollisionBox c = layer.collisions.get(i);
+                    shapeRenderer.rect(c.x, c.y, c.w, c.h);
+                }
+            } else if (layer.type == LevelData.LayerType.PROP && layer.props != null) {
+                shapeRenderer.setColor(0.98f, 0.55f, 0.25f, 0.65f);
+                for (int i = 0; i < layer.props.size; i++) {
+                    LevelData.PropPlacement p = layer.props.get(i);
+                    if (!p.solid) continue;
+                    AssetCatalog.PropDef def = catalog.getProp(p.type);
+                    if (def != null && def.colliderWidth > 0 && def.colliderHeight > 0) {
+                        shapeRenderer.rect(p.x + def.colliderOffsetX, p.y + def.colliderOffsetY, def.colliderWidth, def.colliderHeight);
+                    }
+                }
             }
         }
         shapeRenderer.end();
     }
 
+    private LevelData.MapLayer getSelectedLayer() {
+        if (selectedLayerIndex < 0 || selectedLayerIndex >= level.layers.size) return null;
+        return level.layers.get(selectedLayerIndex);
+    }
+
     private void renderSelectionOverlay() {
         if (selectionKind == SelectionKind.NONE || selectedIndex < 0) return;
+        LevelData.MapLayer selLayer = getSelectedLayer();
+        if (selLayer == null) return;
 
         shapeRenderer.setProjectionMatrix(camera.combined);
         shapeRenderer.begin(ShapeRenderer.ShapeType.Line);
         shapeRenderer.setColor(0.95f, 0.72f, 0.25f, 1.0f);
 
-        if (selectionKind == SelectionKind.PROP && selectedIndex < level.props.size) {
-            LevelData.PropPlacement p = level.props.get(selectedIndex);
+        if (selectionKind == SelectionKind.PROP && selLayer.props != null && selectedIndex < selLayer.props.size) {
+            LevelData.PropPlacement p = selLayer.props.get(selectedIndex);
             AssetCatalog.PropDef def = catalog.getProp(p.type);
             if (def != null) shapeRenderer.rect(p.x - 1, p.y - 1, def.width + 2, def.height + 2);
-        } else if (selectionKind == SelectionKind.ENTITY && selectedIndex < level.entities.size) {
-            LevelData.EntitySpawn e = level.entities.get(selectedIndex);
+        } else if (selectionKind == SelectionKind.ENTITY && selLayer.entities != null && selectedIndex < selLayer.entities.size) {
+            LevelData.EntitySpawn e = selLayer.entities.get(selectedIndex);
             AssetCatalog.EntityDef def = catalog.getEntity(e.type);
             float w = def != null ? def.drawWidth : 20f;
             float h = def != null ? def.drawHeight : 20f;
             shapeRenderer.rect(e.x - w / 2f - 1, e.y - h / 2f - 1, w + 2, h + 2);
-        } else if (selectionKind == SelectionKind.COLLISION && selectedIndex < level.collisions.size) {
-            LevelData.CollisionBox c = level.collisions.get(selectedIndex);
+        } else if (selectionKind == SelectionKind.COLLISION && selLayer.collisions != null && selectedIndex < selLayer.collisions.size) {
+            LevelData.CollisionBox c = selLayer.collisions.get(selectedIndex);
             shapeRenderer.rect(c.x - 1, c.y - 1, c.w + 2, c.h + 2);
         }
         shapeRenderer.end();
@@ -432,11 +499,11 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
             else if (Gdx.input.isKeyJustPressed(Input.Keys.V)) activeTool = Tool.SELECT;
             else if (Gdx.input.isKeyJustPressed(Input.Keys.X)) {
                 activeTool = Tool.COLLISION;
-                activeLayer = Layer.COLLISIONS;
+                selectFirstLayerOfTypeIfNeeded(LevelData.LayerType.COLLISION);
             } else if (Gdx.input.isKeyJustPressed(Input.Keys.G)) {
                 showGrid = !showGrid;
             } else if (Gdx.input.isKeyJustPressed(Input.Keys.C)) {
-                layerVisible[Layer.COLLISIONS.ordinal()] = !layerVisible[Layer.COLLISIONS.ordinal()];
+                level.toggleAllCollisionLayers();
             } else if (Gdx.input.isKeyJustPressed(Input.Keys.FORWARD_DEL) || Gdx.input.isKeyJustPressed(Input.Keys.DEL)) {
                 deleteCurrentSelection();
             }
@@ -519,60 +586,63 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
     }
 
     private void handleBrushAction(boolean justPressed) {
-        if (activeLayer == Layer.GROUND || activeLayer == Layer.PATHS) {
+        LevelData.MapLayer active = getActiveLayer();
+        if (active.type == LevelData.LayerType.TILE) {
             if (!level.inBounds(hoverTileX, hoverTileY)) return;
-            String current = (activeLayer == Layer.GROUND)
-                ? level.getGroundTile(hoverTileX, hoverTileY)
-                : level.getPathTile(hoverTileX, hoverTileY);
+            String current = active.getTile(hoverTileX, hoverTileY, level.width, level.height);
             if (selectedTileId != null && selectedTileId.equals(current)) return;
 
             if (!strokeSnapshotTaken) {
                 pushUndoSnapshot();
                 strokeSnapshotTaken = true;
             }
-            if (activeLayer == Layer.GROUND) level.setGroundTile(hoverTileX, hoverTileY, selectedTileId);
-            else level.setPathTile(hoverTileX, hoverTileY, selectedTileId);
+            active.setTile(hoverTileX, hoverTileY, level.width, level.height, selectedTileId);
             dirty = true;
-        } else if (activeLayer == Layer.PROPS && justPressed) {
+        } else if (active.type == LevelData.LayerType.PROP && justPressed) {
             AssetCatalog.PropDef def = catalog.getProp(selectedPropId);
             if (def == null) return;
             pushUndoSnapshot();
             float px = getPlacementCoord(mouseWorld.x - def.width / 2f);
             float py = getPlacementCoord(mouseWorld.y - def.height / 2f);
             boolean defaultSolid = def.colliderWidth > 0 && def.colliderHeight > 0;
-            level.props.add(new LevelData.PropPlacement(def.id, px, py, defaultSolid));
-            selectItem(SelectionKind.PROP, level.props.size - 1);
+            active.props.add(new LevelData.PropPlacement(def.id, px, py, defaultSolid));
+            selectItem(SelectionKind.PROP, activeLayerIndex, active.props.size - 1);
             dirty = true;
-        } else if (activeLayer == Layer.ENTITIES && justPressed) {
+        } else if (active.type == LevelData.LayerType.ENTITY && justPressed) {
             AssetCatalog.EntityDef def = catalog.getEntity(selectedEntityId);
             if (def == null) return;
             pushUndoSnapshot();
             float ex = getPlacementCoord(mouseWorld.x);
             float ey = getPlacementCoord(mouseWorld.y);
             if ("player_spawn".equals(def.id)) {
-                for (int i = 0; i < level.entities.size; i++) {
-                    if ("player_spawn".equals(level.entities.get(i).type)) {
-                        level.entities.get(i).x = ex;
-                        level.entities.get(i).y = ey;
-                        selectItem(SelectionKind.ENTITY, i);
+                for (int i = 0; i < active.entities.size; i++) {
+                    if ("player_spawn".equals(active.entities.get(i).type)) {
+                        active.entities.get(i).x = ex;
+                        active.entities.get(i).y = ey;
+                        selectItem(SelectionKind.ENTITY, activeLayerIndex, i);
                         dirty = true;
                         return;
                     }
                 }
             }
-            level.entities.add(new LevelData.EntitySpawn(def.id, ex, ey));
-            selectItem(SelectionKind.ENTITY, level.entities.size - 1);
+            LevelData.EntitySpawn spawn = new LevelData.EntitySpawn(def.id, ex, ey);
+            if (def.defaultProperties != null) {
+                for (int i = 0; i < def.defaultProperties.size; i++) {
+                    spawn.properties.add(def.defaultProperties.get(i).copy());
+                }
+            }
+            active.entities.add(spawn);
+            selectItem(SelectionKind.ENTITY, activeLayerIndex, active.entities.size - 1);
             dirty = true;
         }
     }
 
     private void handleFillAction() {
-        if (activeLayer != Layer.GROUND && activeLayer != Layer.PATHS) return;
+        LevelData.MapLayer active = getActiveLayer();
+        if (active.type != LevelData.LayerType.TILE) return;
         if (!level.inBounds(hoverTileX, hoverTileY)) return;
 
-        String target = (activeLayer == Layer.GROUND)
-            ? level.getGroundTile(hoverTileX, hoverTileY)
-            : level.getPathTile(hoverTileX, hoverTileY);
+        String target = active.getTile(hoverTileX, hoverTileY, level.width, level.height);
         if ((target == null && selectedTileId == null) || (target != null && target.equals(selectedTileId))) return;
 
         pushUndoSnapshot();
@@ -585,8 +655,7 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
             int idx = queue.poll();
             int cx = idx % level.width;
             int cy = idx / level.width;
-            if (activeLayer == Layer.GROUND) level.setGroundTile(cx, cy, selectedTileId);
-            else level.setPathTile(cx, cy, selectedTileId);
+            active.setTile(cx, cy, level.width, level.height, selectedTileId);
 
             int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
             for (int[] d : dirs) {
@@ -594,7 +663,7 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
                 if (!level.inBounds(nx, ny)) continue;
                 int nIdx = ny * level.width + nx;
                 if (visited[nIdx]) continue;
-                String nVal = (activeLayer == Layer.GROUND) ? level.getGroundTile(nx, ny) : level.getPathTile(nx, ny);
+                String nVal = active.getTile(nx, ny, level.width, level.height);
                 if ((target == null && nVal == null) || (target != null && target.equals(nVal))) {
                     visited[nIdx] = true;
                     queue.add(nIdx);
@@ -605,18 +674,16 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
     }
 
     private void handleEraserAction(boolean justPressed) {
-        if (activeLayer == Layer.GROUND || activeLayer == Layer.PATHS) {
+        LevelData.MapLayer active = getActiveLayer();
+        if (active.type == LevelData.LayerType.TILE) {
             if (!level.inBounds(hoverTileX, hoverTileY)) return;
-            String current = (activeLayer == Layer.GROUND)
-                ? level.getGroundTile(hoverTileX, hoverTileY)
-                : level.getPathTile(hoverTileX, hoverTileY);
+            String current = active.getTile(hoverTileX, hoverTileY, level.width, level.height);
             if (current == null) return;
             if (!strokeSnapshotTaken) {
                 pushUndoSnapshot();
                 strokeSnapshotTaken = true;
             }
-            if (activeLayer == Layer.GROUND) level.setGroundTile(hoverTileX, hoverTileY, null);
-            else level.setPathTile(hoverTileX, hoverTileY, null);
+            active.setTile(hoverTileX, hoverTileY, level.width, level.height, null);
             dirty = true;
         } else if (justPressed && tryPickAtMouse(mouseWorld.x, mouseWorld.y)) {
             deleteCurrentSelection();
@@ -628,16 +695,18 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
             if (tryPickAtMouse(mouseWorld.x, mouseWorld.y)) {
                 draggingSelection = true;
                 strokeSnapshotTaken = false;
-                if (selectionKind == SelectionKind.PROP) {
-                    LevelData.PropPlacement p = level.props.get(selectedIndex);
+                LevelData.MapLayer selLayer = getSelectedLayer();
+                if (selLayer == null) return;
+                if (selectionKind == SelectionKind.PROP && selectedIndex < selLayer.props.size) {
+                    LevelData.PropPlacement p = selLayer.props.get(selectedIndex);
                     dragOffsetX = mouseWorld.x - p.x;
                     dragOffsetY = mouseWorld.y - p.y;
-                } else if (selectionKind == SelectionKind.ENTITY) {
-                    LevelData.EntitySpawn e = level.entities.get(selectedIndex);
+                } else if (selectionKind == SelectionKind.ENTITY && selectedIndex < selLayer.entities.size) {
+                    LevelData.EntitySpawn e = selLayer.entities.get(selectedIndex);
                     dragOffsetX = mouseWorld.x - e.x;
                     dragOffsetY = mouseWorld.y - e.y;
-                } else if (selectionKind == SelectionKind.COLLISION) {
-                    LevelData.CollisionBox c = level.collisions.get(selectedIndex);
+                } else if (selectionKind == SelectionKind.COLLISION && selectedIndex < selLayer.collisions.size) {
+                    LevelData.CollisionBox c = selLayer.collisions.get(selectedIndex);
                     dragOffsetX = mouseWorld.x - c.x;
                     dragOffsetY = mouseWorld.y - c.y;
                 }
@@ -645,57 +714,72 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
                 clearSelection();
             }
         } else if (draggingSelection && selectionKind != SelectionKind.NONE) {
+            LevelData.MapLayer selLayer = getSelectedLayer();
+            if (selLayer == null) return;
             if (!strokeSnapshotTaken) {
                 pushUndoSnapshot();
                 strokeSnapshotTaken = true;
             }
             float newX = getPlacementCoord(mouseWorld.x - dragOffsetX);
             float newY = getPlacementCoord(mouseWorld.y - dragOffsetY);
-            if (selectionKind == SelectionKind.PROP && selectedIndex < level.props.size) {
-                level.props.get(selectedIndex).x = newX;
-                level.props.get(selectedIndex).y = newY;
+            if (selectionKind == SelectionKind.PROP && selLayer.props != null && selectedIndex < selLayer.props.size) {
+                selLayer.props.get(selectedIndex).x = newX;
+                selLayer.props.get(selectedIndex).y = newY;
                 dirty = true;
-            } else if (selectionKind == SelectionKind.ENTITY && selectedIndex < level.entities.size) {
-                level.entities.get(selectedIndex).x = newX;
-                level.entities.get(selectedIndex).y = newY;
+            } else if (selectionKind == SelectionKind.ENTITY && selLayer.entities != null && selectedIndex < selLayer.entities.size) {
+                selLayer.entities.get(selectedIndex).x = newX;
+                selLayer.entities.get(selectedIndex).y = newY;
                 dirty = true;
-            } else if (selectionKind == SelectionKind.COLLISION && selectedIndex < level.collisions.size) {
-                level.collisions.get(selectedIndex).x = newX;
-                level.collisions.get(selectedIndex).y = newY;
+            } else if (selectionKind == SelectionKind.COLLISION && selLayer.collisions != null && selectedIndex < selLayer.collisions.size) {
+                selLayer.collisions.get(selectedIndex).x = newX;
+                selLayer.collisions.get(selectedIndex).y = newY;
                 dirty = true;
             }
         }
     }
 
     private boolean tryPickAtMouse(float wx, float wy) {
-        if (layerVisible[Layer.ENTITIES.ordinal()]) {
-            for (int i = level.entities.size - 1; i >= 0; i--) {
-                LevelData.EntitySpawn e = level.entities.get(i);
-                AssetCatalog.EntityDef def = catalog.getEntity(e.type);
-                float hw = (def != null ? def.drawWidth : 20f) / 2f;
-                float hh = (def != null ? def.drawHeight : 20f) / 2f;
-                if (wx >= e.x - hw && wx <= e.x + hw && wy >= e.y - hh && wy <= e.y + hh) {
-                    selectItem(SelectionKind.ENTITY, i);
-                    return true;
+        // Pick dal layer più in alto verso il basso
+        for (int li = level.layers.size - 1; li >= 0; li--) {
+            LevelData.MapLayer layer = level.layers.get(li);
+            if (!layer.visible) continue;
+            if (layer.type == LevelData.LayerType.ENTITY && layer.entities != null) {
+                for (int i = layer.entities.size - 1; i >= 0; i--) {
+                    LevelData.EntitySpawn e = layer.entities.get(i);
+                    AssetCatalog.EntityDef def = catalog.getEntity(e.type);
+                    float hw = (def != null ? def.drawWidth : 20f) / 2f;
+                    float hh = (def != null ? def.drawHeight : 20f) / 2f;
+                    if (wx >= e.x - hw && wx <= e.x + hw && wy >= e.y - hh && wy <= e.y + hh) {
+                        selectItem(SelectionKind.ENTITY, li, i);
+                        return true;
+                    }
                 }
             }
         }
-        if (layerVisible[Layer.PROPS.ordinal()]) {
-            for (int i = level.props.size - 1; i >= 0; i--) {
-                LevelData.PropPlacement p = level.props.get(i);
-                AssetCatalog.PropDef def = catalog.getProp(p.type);
-                if (def != null && wx >= p.x && wx <= p.x + def.width && wy >= p.y && wy <= p.y + def.height) {
-                    selectItem(SelectionKind.PROP, i);
-                    return true;
+        for (int li = level.layers.size - 1; li >= 0; li--) {
+            LevelData.MapLayer layer = level.layers.get(li);
+            if (!layer.visible) continue;
+            if (layer.type == LevelData.LayerType.PROP && layer.props != null) {
+                for (int i = layer.props.size - 1; i >= 0; i--) {
+                    LevelData.PropPlacement p = layer.props.get(i);
+                    AssetCatalog.PropDef def = catalog.getProp(p.type);
+                    if (def != null && wx >= p.x && wx <= p.x + def.width && wy >= p.y && wy <= p.y + def.height) {
+                        selectItem(SelectionKind.PROP, li, i);
+                        return true;
+                    }
                 }
             }
         }
-        if (layerVisible[Layer.COLLISIONS.ordinal()]) {
-            for (int i = level.collisions.size - 1; i >= 0; i--) {
-                LevelData.CollisionBox c = level.collisions.get(i);
-                if (wx >= c.x && wx <= c.x + c.w && wy >= c.y && wy <= c.y + c.h) {
-                    selectItem(SelectionKind.COLLISION, i);
-                    return true;
+        for (int li = level.layers.size - 1; li >= 0; li--) {
+            LevelData.MapLayer layer = level.layers.get(li);
+            if (!layer.visible) continue;
+            if (layer.type == LevelData.LayerType.COLLISION && layer.collisions != null) {
+                for (int i = layer.collisions.size - 1; i >= 0; i--) {
+                    LevelData.CollisionBox c = layer.collisions.get(i);
+                    if (wx >= c.x && wx <= c.x + c.w && wy >= c.y && wy <= c.y + c.h) {
+                        selectItem(SelectionKind.COLLISION, li, i);
+                        return true;
+                    }
                 }
             }
         }
@@ -711,30 +795,44 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
         float rw = Math.abs(endX - collisionStartX);
         float rh = Math.abs(endY - collisionStartY);
         if (rw >= 4f && rh >= 4f) {
+            selectFirstLayerOfTypeIfNeeded(LevelData.LayerType.COLLISION);
+            LevelData.MapLayer colLayer = getActiveLayer();
+            if (colLayer.type != LevelData.LayerType.COLLISION) {
+                colLayer = level.addLayer("Collisions", LevelData.LayerType.COLLISION);
+                activeLayerIndex = level.layers.size - 1;
+            }
             pushUndoSnapshot();
-            level.collisions.add(new LevelData.CollisionBox(rx, ry, rw, rh));
-            selectItem(SelectionKind.COLLISION, level.collisions.size - 1);
+            colLayer.collisions.add(new LevelData.CollisionBox(rx, ry, rw, rh));
+            selectItem(SelectionKind.COLLISION, activeLayerIndex, colLayer.collisions.size - 1);
             dirty = true;
         }
     }
 
-    private void selectItem(SelectionKind kind, int index) {
+    private void selectItem(SelectionKind kind, int layerIdx, int index) {
         this.selectionKind = kind;
+        this.selectedLayerIndex = layerIdx;
         this.selectedIndex = index;
         this.inspectorOpen = true;
     }
 
     private void clearSelection() {
         this.selectionKind = SelectionKind.NONE;
+        this.selectedLayerIndex = -1;
         this.selectedIndex = -1;
     }
 
     private void deleteCurrentSelection() {
         if (selectionKind == SelectionKind.NONE || selectedIndex < 0) return;
+        LevelData.MapLayer selLayer = getSelectedLayer();
+        if (selLayer == null) return;
         pushUndoSnapshot();
-        if (selectionKind == SelectionKind.PROP && selectedIndex < level.props.size) level.props.removeIndex(selectedIndex);
-        else if (selectionKind == SelectionKind.ENTITY && selectedIndex < level.entities.size) level.entities.removeIndex(selectedIndex);
-        else if (selectionKind == SelectionKind.COLLISION && selectedIndex < level.collisions.size) level.collisions.removeIndex(selectedIndex);
+        if (selectionKind == SelectionKind.PROP && selLayer.props != null && selectedIndex < selLayer.props.size) {
+            selLayer.props.removeIndex(selectedIndex);
+        } else if (selectionKind == SelectionKind.ENTITY && selLayer.entities != null && selectedIndex < selLayer.entities.size) {
+            selLayer.entities.removeIndex(selectedIndex);
+        } else if (selectionKind == SelectionKind.COLLISION && selLayer.collisions != null && selectedIndex < selLayer.collisions.size) {
+            selLayer.collisions.removeIndex(selectedIndex);
+        }
         clearSelection();
         dirty = true;
     }
@@ -943,6 +1041,7 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
             if (ImGui.beginMenu("Assets")) {
                 if (ImGui.menuItem("Import Tileset (PNG)...")) assetModals.openImportTileset(null);
                 if (ImGui.menuItem("Import Prop (PNG)...")) assetModals.openImportProp(null);
+                if (ImGui.menuItem("Entity Templates...")) entityTemplateModal.open();
                 ImGui.separator();
                 if (ImGui.menuItem("Reload Project Assets")) {
                     catalog.reloadFromProject(projectConfig, getProjectDirectory());
@@ -955,8 +1054,8 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
             if (ImGui.beginMenu("View")) {
                 if (ImGui.menuItem("Grid", "G", showGrid)) showGrid = !showGrid;
                 if (ImGui.menuItem("Snap to Grid (16px)", "Shift=Free", snapToGrid)) snapToGrid = !snapToGrid;
-                if (ImGui.menuItem("Show Collisions", "C", layerVisible[Layer.COLLISIONS.ordinal()])) {
-                    layerVisible[Layer.COLLISIONS.ordinal()] = !layerVisible[Layer.COLLISIONS.ordinal()];
+                if (ImGui.menuItem("Show Collisions", "C", level.hasAnyVisibleCollisionLayer())) {
+                    level.toggleAllCollisionLayers();
                 }
                 ImGui.separator();
                 if (ImGui.menuItem("Reset Camera / Zoom")) resetCameraToMapCenter();
@@ -975,17 +1074,23 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
     }
 
     private void clearActiveLayer() {
+        LevelData.MapLayer active = getActiveLayer();
         pushUndoSnapshot();
-        switch (activeLayer) {
-            case GROUND:     level.fillGround(null); break;
-            case PATHS:      for (int i = 0; i < level.paths.length; i++) level.paths[i] = null; break;
-            case PROPS:      level.props.clear(); break;
-            case COLLISIONS: level.collisions.clear(); break;
-            case ENTITIES:   level.entities.clear(); break;
-        }
+        active.clear(level.width, level.height);
         clearSelection();
         dirty = true;
-        showToast("Layer svuotato: " + activeLayer.label);
+        showToast("Layer svuotato: " + active.name);
+    }
+
+    private static String getLayerTypeBadge(LevelData.LayerType type) {
+        if (type == null) return "[T]";
+        switch (type) {
+            case TILE:      return "[T]";
+            case PROP:      return "[P]";
+            case COLLISION: return "[C]";
+            case ENTITY:    return "[E]";
+            default:        return "[?]";
+        }
     }
 
     private void buildLeftSidebar() {
@@ -999,26 +1104,103 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
         ImGui.pushStyleVar(ImGuiStyleVar.WindowRounding, 0f);
         if (ImGui.begin("##LeftSidebar", flags)) {
             if (ImGui.collapsingHeader("Layers", ImGuiTreeNodeFlags.DefaultOpen)) {
-                for (Layer layer : Layer.values()) {
-                    int idx = layer.ordinal();
-                    boolean isActive = (activeLayer == layer);
+                // Toolbar gestione layer dinamici: + Add, Up, Dn, Ren, Del
+                float availW = ImGui.getContentRegionAvailX();
+                float gap = 4f;
+                float addW = 58f;
+                float smallW = Math.max(32f, (availW - addW - gap * 4f) / 4f);
 
-                    if (isActive) ImGuiTheme.pushAccentButton();
-                    if (ImGui.button(layer.label + "##layerBtn", SIDEBAR_WIDTH - 66f, 26f)) {
-                        activeLayer = layer;
-                        if (layer == Layer.PROPS) activePaletteTab = 1;
-                        else if (layer == Layer.ENTITIES) activePaletteTab = 2;
-                        else if (layer == Layer.GROUND || layer == Layer.PATHS) activePaletteTab = 0;
-                    }
-                    if (isActive) ImGuiTheme.popAccentButton();
-
-                    ImGui.sameLine();
-                    boolean wasHidden = !layerVisible[idx];
-                    String eyeLabel = wasHidden ? "OFF##eye" + idx : "ON##eye" + idx;
-                    if (wasHidden) ImGui.pushStyleColor(ImGuiCol.Text, 0.45f, 0.45f, 0.50f, 1.0f);
-                    if (ImGui.button(eyeLabel, 38f, 26f)) layerVisible[idx] = !layerVisible[idx];
-                    if (wasHidden) ImGui.popStyleColor();
+                ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, gap, 4f);
+                if (ImGui.button("+ Add##addLayer", addW, 22f)) {
+                    newLayerNameInput.set("Layer " + (level.layers.size + 1));
+                    newLayerTypeIdx.set(0);
+                    showAddLayerPopup = true;
                 }
+                if (ImGui.isItemHovered()) ImGui.setTooltip("Crea un nuovo layer dinamico");
+
+                ImGui.sameLine();
+                boolean canUp = activeLayerIndex > 0;
+                if (!canUp) ImGui.beginDisabled();
+                if (ImGui.button("Up##lUp", smallW, 22f)) {
+                    pushUndoSnapshot();
+                    if (level.moveLayerUp(activeLayerIndex)) {
+                        activeLayerIndex--;
+                        clearSelection();
+                        dirty = true;
+                    }
+                }
+                if (!canUp) ImGui.endDisabled();
+                if (ImGui.isItemHovered()) ImGui.setTooltip("Sposta layer in su (disegnato prima)");
+
+                ImGui.sameLine();
+                boolean canDn = activeLayerIndex < level.layers.size - 1;
+                if (!canDn) ImGui.beginDisabled();
+                if (ImGui.button("Dn##lDn", smallW, 22f)) {
+                    pushUndoSnapshot();
+                    if (level.moveLayerDown(activeLayerIndex)) {
+                        activeLayerIndex++;
+                        clearSelection();
+                        dirty = true;
+                    }
+                }
+                if (!canDn) ImGui.endDisabled();
+                if (ImGui.isItemHovered()) ImGui.setTooltip("Sposta layer in giu (disegnato sopra)");
+
+                ImGui.sameLine();
+                if (ImGui.button("Ren##lRen", smallW, 22f)) {
+                    renameLayerInput.set(getActiveLayer().name);
+                    showRenameLayerPopup = true;
+                }
+                if (ImGui.isItemHovered()) ImGui.setTooltip("Rinomina layer selezionato");
+
+                ImGui.sameLine();
+                boolean canDel = level.layers.size > 1;
+                if (!canDel) ImGui.beginDisabled();
+                if (ImGui.button("Del##lDel", smallW, 22f)) {
+                    pushUndoSnapshot();
+                    String removedName = getActiveLayer().name;
+                    if (level.removeLayer(activeLayerIndex)) {
+                        activeLayerIndex = Math.max(0, Math.min(activeLayerIndex, level.layers.size - 1));
+                        clearSelection();
+                        dirty = true;
+                        showToast("Layer rimosso: " + removedName);
+                    }
+                }
+                if (!canDel) ImGui.endDisabled();
+                if (ImGui.isItemHovered()) ImGui.setTooltip("Elimina layer selezionato");
+                ImGui.popStyleVar();
+
+                ImGui.spacing();
+
+                float listH = Math.min(200f, Math.max(130f, level.layers.size * 29f + 8f));
+                if (ImGui.beginChild("##LayersListScroll", 0f, listH, false)) {
+                    float rowAvail = ImGui.getContentRegionAvailX();
+                    float eyeW = 36f;
+                    float nameBtnW = Math.max(110f, rowAvail - eyeW - 6f);
+                    for (int i = 0; i < level.layers.size; i++) {
+                        LevelData.MapLayer layer = level.layers.get(i);
+                        boolean isActive = (activeLayerIndex == i);
+
+                        if (isActive) ImGuiTheme.pushAccentButton();
+                        String btnLabel = getLayerTypeBadge(layer.type) + " " + layer.name + "##layerBtn" + i;
+                        if (ImGui.button(btnLabel, nameBtnW, 25f)) {
+                            activeLayerIndex = i;
+                            syncPaletteTabToLayer(layer);
+                        }
+                        if (isActive) ImGuiTheme.popAccentButton();
+
+                        ImGui.sameLine();
+                        boolean wasHidden = !layer.visible;
+                        String eyeLabel = wasHidden ? "OFF##eye" + i : "ON##eye" + i;
+                        if (wasHidden) ImGui.pushStyleColor(ImGuiCol.Text, 0.45f, 0.45f, 0.50f, 1.0f);
+                        if (ImGui.button(eyeLabel, eyeW, 25f)) {
+                            layer.visible = !layer.visible;
+                            dirty = true;
+                        }
+                        if (wasHidden) ImGui.popStyleColor();
+                    }
+                }
+                ImGui.endChild();
             }
 
             ImGui.spacing();
@@ -1034,9 +1216,9 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
                     if (selected) ImGuiTheme.pushAccentButton();
                     if (ImGui.button(tabNames[t] + "##tab", tabW, 26f)) {
                         activePaletteTab = t;
-                        if (t == 0 && activeLayer != Layer.GROUND && activeLayer != Layer.PATHS) activeLayer = Layer.GROUND;
-                        else if (t == 1) activeLayer = Layer.PROPS;
-                        else if (t == 2) activeLayer = Layer.ENTITIES;
+                        if (t == 0) selectFirstLayerOfTypeIfNeeded(LevelData.LayerType.TILE);
+                        else if (t == 1) selectFirstLayerOfTypeIfNeeded(LevelData.LayerType.PROP);
+                        else if (t == 2) selectFirstLayerOfTypeIfNeeded(LevelData.LayerType.ENTITY);
                         activeTool = Tool.BRUSH;
                     }
                     if (selected) ImGuiTheme.popAccentButton();
@@ -1088,7 +1270,7 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
                 btnSize, btnSize, r.getU(), r.getV(), r.getU2(), r.getV2())) {
                 selectedTileId = def.id;
                 activeTool = Tool.BRUSH;
-                if (activeLayer != Layer.GROUND && activeLayer != Layer.PATHS) activeLayer = Layer.GROUND;
+                selectFirstLayerOfTypeIfNeeded(LevelData.LayerType.TILE);
             }
             ImGui.popID();
             if (ImGui.isItemHovered()) ImGui.setTooltip(def.displayName + " [" + def.category + "]");
@@ -1123,7 +1305,7 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
             if (ImGui.imageButton(r.getTexture().getTextureObjectHandle(),
                 btnSize, btnSize, r.getU(), r.getV(), r.getU2(), r.getV2())) {
                 selectedPropId = def.id;
-                activeLayer = Layer.PROPS;
+                selectFirstLayerOfTypeIfNeeded(LevelData.LayerType.PROP);
                 activeTool = Tool.BRUSH;
             }
             ImGui.popID();
@@ -1159,7 +1341,7 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
             if (ImGui.imageButton(r.getTexture().getTextureObjectHandle(),
                 btnSize, btnSize, r.getU(), r.getV(), r.getU2(), r.getV2())) {
                 selectedEntityId = def.id;
-                activeLayer = Layer.ENTITIES;
+                selectFirstLayerOfTypeIfNeeded(LevelData.LayerType.ENTITY);
                 activeTool = Tool.BRUSH;
             }
             ImGui.popID();
@@ -1169,6 +1351,10 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
                 ImGui.popStyleVar();
                 ImGui.popStyleColor();
             }
+        }
+        ImGui.spacing();
+        if (ImGui.button("+ Entity Template...##palAddEt", -1f, 24f)) {
+            entityTemplateModal.open();
         }
     }
 
@@ -1208,7 +1394,7 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
 
             if (EditorIcons.iconButton("##tbCollision", EditorIcons.Icon.COLLISION, activeTool == Tool.COLLISION, "Collision (X) - Disegna rettangoli collisione")) {
                 activeTool = Tool.COLLISION;
-                activeLayer = Layer.COLLISIONS;
+                selectFirstLayerOfTypeIfNeeded(LevelData.LayerType.COLLISION);
             }
             ImGui.sameLine();
 
@@ -1238,22 +1424,26 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
 
     private void buildFloatingInspector() {
         if (selectionKind == SelectionKind.NONE || selectedIndex < 0 || !inspectorOpen) return;
+        LevelData.MapLayer selLayer = getSelectedLayer();
+        if (selLayer == null) { clearSelection(); return; }
 
         float winW = Gdx.graphics.getWidth();
         float winH = Gdx.graphics.getHeight();
+        float inspWSize = (selectionKind == SelectionKind.ENTITY) ? 285f : 245f;
         ImGui.setNextWindowPos(winW - 14f, winH - 46f, ImGuiCond.Always, 1.0f, 1.0f);
-        ImGui.setNextWindowSize(245f, 0f, ImGuiCond.Always);
-        ImGui.setNextWindowBgAlpha(0.94f);
+        ImGui.setNextWindowSize(inspWSize, 0f, ImGuiCond.Always);
+        ImGui.setNextWindowBgAlpha(0.95f);
 
         int flags = ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoCollapse
             | ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoSavedSettings;
 
         ImBoolean openFlag = new ImBoolean(true);
         if (ImGui.begin("Inspector##Floating", openFlag, flags)) {
-            if (selectionKind == SelectionKind.PROP && selectedIndex < level.props.size) {
-                LevelData.PropPlacement p = level.props.get(selectedIndex);
+            if (selectionKind == SelectionKind.PROP && selLayer.props != null && selectedIndex < selLayer.props.size) {
+                LevelData.PropPlacement p = selLayer.props.get(selectedIndex);
                 AssetCatalog.PropDef def = catalog.getProp(p.type);
                 ImGui.textColored(0.95f, 0.72f, 0.25f, 1f, "Prop: " + (def != null ? def.displayName : p.type));
+                ImGui.textDisabled("Layer: " + selLayer.name);
                 ImGui.separator();
 
                 inspX.set(p.x); inspY.set(p.y); inspSolid.set(p.solid);
@@ -1268,21 +1458,60 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
                     p.solid = inspSolid.get();
                     dirty = true;
                 }
-            } else if (selectionKind == SelectionKind.ENTITY && selectedIndex < level.entities.size) {
-                LevelData.EntitySpawn e = level.entities.get(selectedIndex);
+            } else if (selectionKind == SelectionKind.ENTITY && selLayer.entities != null && selectedIndex < selLayer.entities.size) {
+                LevelData.EntitySpawn e = selLayer.entities.get(selectedIndex);
+                e.ensureProperties();
                 AssetCatalog.EntityDef def = catalog.getEntity(e.type);
                 ImGui.textColored(0.95f, 0.72f, 0.25f, 1f, "Entity: " + (def != null ? def.displayName : e.type));
+                ImGui.textDisabled("Layer: " + selLayer.name);
                 ImGui.separator();
 
                 inspX.set(e.x); inspY.set(e.y);
-                ImGui.setNextItemWidth(90f);
+                ImGui.setNextItemWidth(105f);
                 if (ImGui.dragFloat("X##ex", inspX.getData(), 1f)) { e.x = inspX.get(); dirty = true; }
                 ImGui.sameLine();
-                ImGui.setNextItemWidth(90f);
+                ImGui.setNextItemWidth(105f);
                 if (ImGui.dragFloat("Y##ey", inspY.getData(), 1f)) { e.y = inspY.get(); dirty = true; }
-            } else if (selectionKind == SelectionKind.COLLISION && selectedIndex < level.collisions.size) {
-                LevelData.CollisionBox c = level.collisions.get(selectedIndex);
+
+                ImGui.spacing();
+                ImGui.textColored(0.86f, 0.88f, 0.92f, 1f, "Custom Properties (" + e.properties.size + "):");
+                for (int i = 0; i < e.properties.size; i++) {
+                    LevelData.CustomProperty cp = e.properties.get(i);
+                    ImString kBuf = new ImString(cp.key, 48);
+                    ImString vBuf = new ImString(cp.value, 96);
+                    ImGui.setNextItemWidth(92f);
+                    if (ImGui.inputText("##epk" + i, kBuf)) { cp.key = kBuf.get(); dirty = true; }
+                    ImGui.sameLine();
+                    ImGui.setNextItemWidth(122f);
+                    if (ImGui.inputText("##epv" + i, vBuf)) { cp.value = vBuf.get(); dirty = true; }
+                    ImGui.sameLine();
+                    if (ImGui.button("X##epDel" + i, 24f, 0f)) {
+                        pushUndoSnapshot();
+                        e.properties.removeIndex(i);
+                        dirty = true;
+                        break;
+                    }
+                }
+                ImGui.setNextItemWidth(92f);
+                ImGui.inputTextWithHint("##addEpk", "key", inspNewPropKey);
+                ImGui.sameLine();
+                ImGui.setNextItemWidth(122f);
+                ImGui.inputTextWithHint("##addEpv", "value", inspNewPropVal);
+                ImGui.sameLine();
+                if (ImGui.button("+##addEpBtn", 24f, 0f)) {
+                    String k = inspNewPropKey.get().trim();
+                    if (!k.isEmpty()) {
+                        pushUndoSnapshot();
+                        e.setProperty(k, inspNewPropVal.get().trim());
+                        inspNewPropKey.set("");
+                        inspNewPropVal.set("");
+                        dirty = true;
+                    }
+                }
+            } else if (selectionKind == SelectionKind.COLLISION && selLayer.collisions != null && selectedIndex < selLayer.collisions.size) {
+                LevelData.CollisionBox c = selLayer.collisions.get(selectedIndex);
                 ImGui.textColored(0.98f, 0.42f, 0.36f, 1f, "Collision Box");
+                ImGui.textDisabled("Layer: " + selLayer.name);
                 ImGui.separator();
 
                 inspX.set(c.x); inspY.set(c.y); inspW.set(c.w); inspH.set(c.h);
@@ -1321,7 +1550,7 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
         ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 10f, 5f);
         if (ImGui.begin("##StatusPill", flags)) {
             int zoomPct = Math.round(100f / camera.zoom);
-            String colState = layerVisible[Layer.COLLISIONS.ordinal()] ? "ON" : "OFF";
+            String colState = level.hasAnyVisibleCollisionLayer() ? "ON" : "OFF";
             String status = "Tile (" + hoverTileX + ", " + hoverTileY + ")  |  Zoom " + zoomPct + "%  |  Collisions: "
                 + colState + "  |  " + Gdx.graphics.getFramesPerSecond() + " FPS";
             if (statusToastTimer > 0f && !statusToast.isEmpty()) {
@@ -1346,7 +1575,8 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
                 String cleanName = sanitizeFileName(modalNameInput.get());
                 level = new LevelData(cleanName, modalWidthInput.get(), modalHeightInput.get(), 16);
                 level.fillGround("grass");
-                level.entities.add(new LevelData.EntitySpawn("player_spawn", level.getPixelWidth() / 2f, level.getPixelHeight() / 2f));
+                level.getPrimaryEntities().add(new LevelData.EntitySpawn("player_spawn", level.getPixelWidth() / 2f, level.getPixelHeight() / 2f));
+                activeLayerIndex = 0;
                 currentFilePath = LevelLoader.DEFAULT_MAPS_DIR + "/" + cleanName + ".json";
                 undoStack.clear(); redoStack.clear(); clearSelection();
                 dirty = true;
@@ -1422,7 +1652,55 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
             ImGui.endPopup();
         }
 
+        if (showAddLayerPopup) { ImGui.openPopup("Add Layer"); showAddLayerPopup = false; }
+        if (ImGui.beginPopupModal("Add Layer", ImGuiWindowFlags.AlwaysAutoResize)) {
+            ImGui.setNextItemWidth(220f);
+            ImGui.inputText("Nome Layer##nlName", newLayerNameInput);
+            ImGui.setNextItemWidth(220f);
+            ImGui.combo("Tipo Layer##nlType", newLayerTypeIdx, LAYER_TYPE_LABELS);
+            ImGui.spacing();
+            ImGuiTheme.pushAccentButton();
+            if (ImGui.button("Crea Layer", 110f, 26f)) {
+                LevelData.LayerType[] vals = LevelData.LayerType.values();
+                LevelData.LayerType type = vals[Math.max(0, Math.min(vals.length - 1, newLayerTypeIdx.get()))];
+                pushUndoSnapshot();
+                LevelData.MapLayer created = level.addLayer(newLayerNameInput.get(), type);
+                activeLayerIndex = level.layers.size - 1;
+                syncPaletteTabToLayer(created);
+                dirty = true;
+                showToast("Creato layer: " + created.name);
+                ImGui.closeCurrentPopup();
+            }
+            ImGuiTheme.popAccentButton();
+            ImGui.sameLine();
+            if (ImGui.button("Annulla##nlCancel", 90f, 26f)) ImGui.closeCurrentPopup();
+            ImGui.endPopup();
+        }
+
+        if (showRenameLayerPopup) { ImGui.openPopup("Rename Layer"); showRenameLayerPopup = false; }
+        if (ImGui.beginPopupModal("Rename Layer", ImGuiWindowFlags.AlwaysAutoResize)) {
+            ImGui.setNextItemWidth(220f);
+            ImGui.inputText("Nuovo Nome##rlName", renameLayerInput);
+            ImGui.spacing();
+            ImGuiTheme.pushAccentButton();
+            if (ImGui.button("Rinomina", 110f, 26f)) {
+                String nm = renameLayerInput.get().trim();
+                if (!nm.isEmpty()) {
+                    pushUndoSnapshot();
+                    getActiveLayer().name = nm;
+                    dirty = true;
+                    showToast("Layer rinominato: " + nm);
+                }
+                ImGui.closeCurrentPopup();
+            }
+            ImGuiTheme.popAccentButton();
+            ImGui.sameLine();
+            if (ImGui.button("Annulla##rlCancel", 90f, 26f)) ImGui.closeCurrentPopup();
+            ImGui.endPopup();
+        }
+
         assetModals.render();
+        entityTemplateModal.render();
     }
 
     private String sanitizeFileName(String raw) {
@@ -1438,26 +1716,44 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
     public void selectTool(String toolName) {
         try {
             activeTool = Tool.valueOf(toolName.toUpperCase());
-            if (activeTool == Tool.COLLISION) activeLayer = Layer.COLLISIONS;
+            if (activeTool == Tool.COLLISION) selectFirstLayerOfTypeIfNeeded(LevelData.LayerType.COLLISION);
         } catch (IllegalArgumentException ignored) {}
     }
 
     @Override
     public void selectLayer(String layerName) {
-        try {
-            activeLayer = Layer.valueOf(layerName.toUpperCase());
-            if (activeLayer == Layer.PROPS) activePaletteTab = 1;
-            else if (activeLayer == Layer.ENTITIES) activePaletteTab = 2;
-            else if (activeLayer == Layer.GROUND || activeLayer == Layer.PATHS) activePaletteTab = 0;
-        } catch (IllegalArgumentException ignored) {}
+        if (layerName == null) return;
+        String q = layerName.trim().toUpperCase();
+        for (int i = 0; i < level.layers.size; i++) {
+            LevelData.MapLayer l = level.layers.get(i);
+            if (l.id.toUpperCase().equals(q) || l.name.toUpperCase().equals(q) || l.type.name().equals(q)) {
+                activeLayerIndex = i;
+                syncPaletteTabToLayer(l);
+                return;
+            }
+        }
+        if ("PROPS".equals(q)) selectFirstLayerOfTypeIfNeeded(LevelData.LayerType.PROP);
+        else if ("ENTITIES".equals(q)) selectFirstLayerOfTypeIfNeeded(LevelData.LayerType.ENTITY);
+        else if ("COLLISIONS".equals(q)) selectFirstLayerOfTypeIfNeeded(LevelData.LayerType.COLLISION);
+        else if ("GROUND".equals(q) || "PATHS".equals(q)) selectFirstLayerOfTypeIfNeeded(LevelData.LayerType.TILE);
+        syncPaletteTabToLayer(getActiveLayer());
     }
 
     @Override
     public void toggleLayerVisibility(String layerName) {
-        try {
-            Layer l = Layer.valueOf(layerName.toUpperCase());
-            layerVisible[l.ordinal()] = !layerVisible[l.ordinal()];
-        } catch (IllegalArgumentException ignored) {}
+        if (layerName == null) return;
+        String q = layerName.trim().toUpperCase();
+        if ("COLLISIONS".equals(q)) {
+            level.toggleAllCollisionLayers();
+            return;
+        }
+        for (int i = 0; i < level.layers.size; i++) {
+            LevelData.MapLayer l = level.layers.get(i);
+            if (l.id.toUpperCase().equals(q) || l.name.toUpperCase().equals(q) || l.type.name().equals(q)) {
+                l.visible = !l.visible;
+                return;
+            }
+        }
     }
 
     @Override
@@ -1467,9 +1763,13 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
 
     @Override
     public void selectFirstProp() {
-        if (level.props.size > 0) {
-            activeTool = Tool.SELECT;
-            selectItem(SelectionKind.PROP, 0);
+        for (int li = 0; li < level.layers.size; li++) {
+            LevelData.MapLayer l = level.layers.get(li);
+            if (l.type == LevelData.LayerType.PROP && l.props != null && l.props.size > 0) {
+                activeTool = Tool.SELECT;
+                selectItem(SelectionKind.PROP, li, 0);
+                return;
+            }
         }
     }
 
@@ -1501,6 +1801,7 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
     @Override
     public void closeModals() {
         assetModals.closeAll();
+        entityTemplateModal.close();
     }
 
     @Override
@@ -1509,6 +1810,75 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
         projectFile = Gdx.files.absolute(path.trim());
         ProjectLoader.save(projectConfig, projectFile);
         showToast("Progetto salvato: " + projectFile.name());
+    }
+
+    @Override
+    public void addDynamicLayer(String name, String typeName) {
+        LevelData.LayerType type = LevelData.LayerType.TILE;
+        try { type = LevelData.LayerType.valueOf(typeName.toUpperCase()); } catch (Exception ignored) {}
+        pushUndoSnapshot();
+        LevelData.MapLayer created = level.addLayer(name, type);
+        activeLayerIndex = level.layers.size - 1;
+        syncPaletteTabToLayer(created);
+        dirty = true;
+        showToast("Creato layer: " + created.name);
+    }
+
+    @Override
+    public void moveLayerUp(int index) {
+        if (level.moveLayerUp(index)) {
+            if (activeLayerIndex == index) activeLayerIndex--;
+            dirty = true;
+        }
+    }
+
+    @Override
+    public void moveLayerDown(int index) {
+        if (level.moveLayerDown(index)) {
+            if (activeLayerIndex == index) activeLayerIndex++;
+            dirty = true;
+        }
+    }
+
+    @Override
+    public void renameLayer(int index, String newName) {
+        if (index >= 0 && index < level.layers.size && newName != null && !newName.trim().isEmpty()) {
+            level.layers.get(index).name = newName.trim();
+            dirty = true;
+        }
+    }
+
+    @Override
+    public void openEntityTemplatesModal() {
+        entityTemplateModal.open();
+    }
+
+    @Override
+    public void addEntityTemplate(String name, String hexColor, String shape, String propsSpec) {
+        entityTemplateModal.addTemplateProgrammatic(name, hexColor, shape, propsSpec);
+    }
+
+    @Override
+    public void selectFirstEntity() {
+        for (int li = 0; li < level.layers.size; li++) {
+            LevelData.MapLayer l = level.layers.get(li);
+            if (l.type == LevelData.LayerType.ENTITY && l.entities != null && l.entities.size > 0) {
+                activeTool = Tool.SELECT;
+                activeLayerIndex = li;
+                syncPaletteTabToLayer(l);
+                selectItem(SelectionKind.ENTITY, li, 0);
+                return;
+            }
+        }
+    }
+
+    @Override
+    public void setSelectedEntityProperty(String key, String value) {
+        if (selectionKind != SelectionKind.ENTITY) return;
+        LevelData.MapLayer selLayer = getSelectedLayer();
+        if (selLayer == null || selLayer.entities == null || selectedIndex < 0 || selectedIndex >= selLayer.entities.size) return;
+        selLayer.entities.get(selectedIndex).setProperty(key, value);
+        dirty = true;
     }
 
     @Override

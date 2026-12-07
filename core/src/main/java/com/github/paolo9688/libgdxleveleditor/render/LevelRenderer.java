@@ -9,7 +9,7 @@ import com.github.paolo9688.libgdxleveleditor.model.LevelData;
 import java.util.Comparator;
 
 /**
- * Renderer 2D standalone per disegnare layer tile (con frustum culling) e prop con Y-Sorting.
+ * Renderer 2D standalone per disegnare layer dinamici tile (con frustum culling) e prop con Y-Sorting.
  */
 public class LevelRenderer {
     private final AssetCatalog catalog;
@@ -29,9 +29,11 @@ public class LevelRenderer {
         return prop.y + (def != null ? def.sortYOffset : 0f);
     }
 
-    public void renderTileLayers(SpriteBatch batch, LevelData data, OrthographicCamera camera,
-                                 boolean showGround, boolean showPaths) {
-        if (data == null) return;
+    /**
+     * Renderizza un singolo Tile Layer dinamico con frustum culling rispetto alla camera.
+     */
+    public void renderTileLayer(SpriteBatch batch, LevelData data, LevelData.MapLayer layer, OrthographicCamera camera) {
+        if (data == null || layer == null || layer.type != LevelData.LayerType.TILE || layer.tiles == null) return;
 
         int ts = data.tileSize;
         float halfW = (camera.viewportWidth * camera.zoom) / 2f;
@@ -42,42 +44,28 @@ public class LevelRenderer {
         int startY = Math.max(0, (int) Math.floor((camera.position.y - halfH) / ts) - 1);
         int endY = Math.min(data.height - 1, (int) Math.ceil((camera.position.y + halfH) / ts) + 1);
 
-        if (showGround) {
-            for (int y = startY; y <= endY; y++) {
-                int rowOffset = y * data.width;
-                float py = y * ts;
-                for (int x = startX; x <= endX; x++) {
-                    String tileId = data.ground[rowOffset + x];
-                    if (tileId == null) continue;
-                    AssetCatalog.TileDef def = catalog.getTile(tileId);
-                    if (def != null) {
-                        batch.draw(def.region, x * ts, py, ts, ts);
-                    }
-                }
-            }
-        }
-
-        if (showPaths) {
-            for (int y = startY; y <= endY; y++) {
-                int rowOffset = y * data.width;
-                float py = y * ts;
-                for (int x = startX; x <= endX; x++) {
-                    String tileId = data.paths[rowOffset + x];
-                    if (tileId == null) continue;
-                    AssetCatalog.TileDef def = catalog.getTile(tileId);
-                    if (def != null) {
-                        batch.draw(def.region, x * ts, py, ts, ts);
-                    }
+        for (int y = startY; y <= endY; y++) {
+            int rowOffset = y * data.width;
+            float py = y * ts;
+            for (int x = startX; x <= endX; x++) {
+                String tileId = layer.tiles[rowOffset + x];
+                if (tileId == null) continue;
+                AssetCatalog.TileDef def = catalog.getTile(tileId);
+                if (def != null) {
+                    batch.draw(def.region, x * ts, py, ts, ts);
                 }
             }
         }
     }
 
-    public void renderPropsSorted(SpriteBatch batch, LevelData data) {
-        if (data == null || data.props.size == 0) return;
+    /**
+     * Renderizza un singolo Prop Layer dinamico ordinando i prop per Y (top-down Y-Sorting).
+     */
+    public void renderPropLayerSorted(SpriteBatch batch, LevelData.MapLayer layer) {
+        if (layer == null || layer.type != LevelData.LayerType.PROP || layer.props == null || layer.props.size == 0) return;
 
         sortedProps.clear();
-        sortedProps.addAll(data.props);
+        sortedProps.addAll(layer.props);
         sortedProps.sort(propYComparator);
 
         for (int i = 0; i < sortedProps.size; i++) {
@@ -85,6 +73,22 @@ public class LevelRenderer {
             AssetCatalog.PropDef def = catalog.getProp(prop.type);
             if (def != null) {
                 batch.draw(def.region, prop.x, prop.y, def.width, def.height);
+            }
+        }
+    }
+
+    /**
+     * Renderizza tutti i layer visibili di tipo TILE e PROP nell'ordine definito in {@link LevelData#layers}.
+     */
+    public void renderAllVisibleLayers(SpriteBatch batch, LevelData data, OrthographicCamera camera) {
+        if (data == null || data.layers == null) return;
+        for (int i = 0; i < data.layers.size; i++) {
+            LevelData.MapLayer layer = data.layers.get(i);
+            if (!layer.visible) continue;
+            if (layer.type == LevelData.LayerType.TILE) {
+                renderTileLayer(batch, data, layer, camera);
+            } else if (layer.type == LevelData.LayerType.PROP) {
+                renderPropLayerSorted(batch, layer);
             }
         }
     }

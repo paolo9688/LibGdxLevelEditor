@@ -68,13 +68,25 @@ public class AssetCatalog implements Disposable {
         public final TextureRegion icon;
         public final float drawWidth;
         public final float drawHeight;
+        public final Array<LevelData.CustomProperty> defaultProperties;
 
         public EntityDef(String id, String displayName, TextureRegion icon, float drawWidth, float drawHeight) {
+            this(id, displayName, icon, drawWidth, drawHeight, null);
+        }
+
+        public EntityDef(String id, String displayName, TextureRegion icon, float drawWidth, float drawHeight,
+                         Array<LevelData.CustomProperty> defaultProperties) {
             this.id = id;
             this.displayName = displayName;
             this.icon = icon;
             this.drawWidth = drawWidth;
             this.drawHeight = drawHeight;
+            this.defaultProperties = new Array<>();
+            if (defaultProperties != null) {
+                for (int i = 0; i < defaultProperties.size; i++) {
+                    this.defaultProperties.add(defaultProperties.get(i).copy());
+                }
+            }
         }
     }
 
@@ -120,6 +132,36 @@ public class AssetCatalog implements Disposable {
             FileHandle fh = ProjectLoader.resolveAssetPath(projectDir, ps.path);
             importProp(ps, fh);
         }
+        for (int i = 0; i < config.entityTemplates.size; i++) {
+            importEntityTemplate(config.entityTemplates.get(i));
+        }
+    }
+
+    /**
+     * Registra un EntityTemplate definito dall'utente generando un badge pixel-art nitido.
+     */
+    public boolean importEntityTemplate(ProjectConfig.EntityTemplate tpl) {
+        if (tpl == null) return false;
+        tpl.ensureArrays();
+        String id = sanitizeId(tpl.id != null && !tpl.id.trim().isEmpty() ? tpl.id : tpl.name);
+        String name = (tpl.name != null && !tpl.name.trim().isEmpty()) ? tpl.name.trim() : id;
+        Color fill = parseHexColor(tpl.colorHex, new Color(0.22f, 0.74f, 0.97f, 1f));
+        Color accent = new Color(0.96f, 0.96f, 0.99f, 1f);
+        Texture tex = makeEntityBadgeShape(fill, accent, tpl.shape);
+        registerEntity(new EntityDef(id, name, new TextureRegion(tex), 20f, 20f, tpl.defaultProperties));
+        return true;
+    }
+
+    public static Color parseHexColor(String hex, Color fallback) {
+        if (hex == null) return new Color(fallback);
+        String s = hex.trim();
+        if (s.startsWith("#")) s = s.substring(1);
+        if (s.length() == 6 || s.length() == 8) {
+            try {
+                return Color.valueOf(s);
+            } catch (Exception ignored) {}
+        }
+        return new Color(fallback);
     }
 
     /**
@@ -267,8 +309,15 @@ public class AssetCatalog implements Disposable {
     }
 
     public void registerEntity(EntityDef def) {
+        EntityDef existing = entityMap.put(def.id, def);
+        if (existing != null) {
+            int idx = entities.indexOf(existing, true);
+            if (idx >= 0) {
+                entities.set(idx, def);
+                return;
+            }
+        }
         entities.add(def);
-        entityMap.put(def.id, def);
     }
 
     // =========================================================================
@@ -477,17 +526,38 @@ public class AssetCatalog implements Disposable {
     }
 
     private Texture makeEntityBadge(Color fill, Color accent, boolean star) {
+        return makeEntityBadgeShape(fill, accent, star ? "STAR" : "CIRCLE");
+    }
+
+    private Texture makeEntityBadgeShape(Color fill, Color accent, String shape) {
+        String s = shape != null ? shape.trim().toUpperCase() : "CIRCLE";
         Pixmap pm = new Pixmap(24, 24, Pixmap.Format.RGBA8888);
         pm.setColor(0.08f, 0.06f, 0.10f, 1f);
-        pm.fillCircle(12, 12, 10);
-        pm.setColor(fill);
-        pm.fillCircle(12, 12, 8);
-        pm.setColor(accent);
-        if (star) {
-            pm.fillRectangle(10, 6, 4, 12);
-            pm.fillRectangle(6, 10, 12, 4);
+        if ("SQUARE".equals(s)) {
+            pm.fillRectangle(3, 3, 18, 18);
+            pm.setColor(fill);
+            pm.fillRectangle(5, 5, 14, 14);
+            pm.setColor(accent);
+            pm.fillRectangle(9, 9, 6, 6);
+        } else if ("DIAMOND".equals(s)) {
+            pm.fillTriangle(12, 2, 22, 12, 12, 22);
+            pm.fillTriangle(12, 2, 2, 12, 12, 22);
+            pm.setColor(fill);
+            pm.fillTriangle(12, 4, 20, 12, 12, 20);
+            pm.fillTriangle(12, 4, 4, 12, 12, 20);
+            pm.setColor(accent);
+            pm.fillCircle(12, 12, 3);
         } else {
-            pm.fillCircle(12, 12, 4);
+            pm.fillCircle(12, 12, 10);
+            pm.setColor(fill);
+            pm.fillCircle(12, 12, 8);
+            pm.setColor(accent);
+            if ("STAR".equals(s)) {
+                pm.fillRectangle(10, 6, 4, 12);
+                pm.fillRectangle(6, 10, 12, 4);
+            } else {
+                pm.fillCircle(12, 12, 4);
+            }
         }
         return createTextureFromPixmap(pm);
     }
