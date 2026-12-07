@@ -33,6 +33,14 @@ dependencies {
   implementation "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop"
   implementation project(':core')
 
+  // Dear ImGui per la UI Minimal Canvas desktop
+  def imguiVersion = '1.87.6'
+  implementation "io.github.spair:imgui-java-binding:$imguiVersion"
+  implementation("io.github.spair:imgui-java-lwjgl3:$imguiVersion") {
+    exclude group: 'org.lwjgl'
+  }
+  implementation "io.github.spair:imgui-java-natives-windows:$imguiVersion"
+
   if(enableGraalNative == 'true') {
     implementation "io.github.berstanio:gdx-svmhelper-backend-lwjgl3:$graalHelperVersion"
 
@@ -53,6 +61,9 @@ def os = System.properties['os.name'].toLowerCase(Locale.ROOT)
 
 run {
   workingDir = rootProject.file('assets').path
+  if (System.getProperty('qa.actions') != null) {
+    systemProperty 'qa.actions', System.getProperty('qa.actions')
+  }
 // You can uncomment the next line if your IDE claims a build failure even when the app closed properly.
   //setIgnoreExitValue(true)
 // The next two jvmArgs additions help LWJGL3 on JDK 24 and higher.
