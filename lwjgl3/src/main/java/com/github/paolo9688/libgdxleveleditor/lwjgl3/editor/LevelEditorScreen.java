@@ -14,8 +14,10 @@ import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.utils.Array;
 import com.github.paolo9688.libgdxleveleditor.io.LevelLoader;
+import com.github.paolo9688.libgdxleveleditor.io.ProjectLoader;
 import com.github.paolo9688.libgdxleveleditor.model.AssetCatalog;
 import com.github.paolo9688.libgdxleveleditor.model.LevelData;
+import com.github.paolo9688.libgdxleveleditor.model.ProjectConfig;
 import com.github.paolo9688.libgdxleveleditor.render.LevelRenderer;
 import imgui.ImGui;
 import imgui.flag.ImGuiCol;
@@ -28,6 +30,7 @@ import imgui.type.ImFloat;
 import imgui.type.ImInt;
 import imgui.type.ImString;
 
+import java.io.File;
 import java.util.ArrayDeque;
 import java.util.Deque;
 
@@ -75,7 +78,10 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
     private final ShapeRenderer shapeRenderer;
     private final AssetCatalog catalog;
     private final LevelRenderer levelRenderer;
+    private final AssetImportModals assetModals;
 
+    private ProjectConfig projectConfig = new ProjectConfig("Starter Workspace");
+    private FileHandle projectFile = null;
     private LevelData level;
     private String currentFilePath = LevelLoader.DEFAULT_LEVEL_PATH;
     private boolean dirty = false;
@@ -136,6 +142,41 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
         this.shapeRenderer = new ShapeRenderer();
         this.catalog = new AssetCatalog();
         this.levelRenderer = new LevelRenderer(catalog);
+        this.assetModals = new AssetImportModals(new AssetImportModals.Callbacks() {
+            @Override public ProjectConfig getProjectConfig() { return projectConfig; }
+            @Override public FileHandle getProjectDir() { return getProjectDirectory(); }
+            @Override public AssetCatalog getCatalog() { return catalog; }
+
+            @Override
+            public void onTilesetImported(String firstTileId, int count, String name) {
+                if (firstTileId != null) selectedTileId = firstTileId;
+                activePaletteTab = 0;
+                if (activeLayer != Layer.GROUND && activeLayer != Layer.PATHS) activeLayer = Layer.GROUND;
+                activeTool = Tool.BRUSH;
+                saveProjectIfBound();
+                showToast("Importati " + count + " tile da " + name);
+            }
+
+            @Override
+            public void onPropImported(String propId, String name) {
+                selectedPropId = propId;
+                activePaletteTab = 1;
+                activeLayer = Layer.PROPS;
+                activeTool = Tool.BRUSH;
+                saveProjectIfBound();
+                showToast("Importato prop: " + name);
+            }
+
+            @Override
+            public void onProjectConfigChanged(boolean reloadCatalog, String toastMessage) {
+                if (reloadCatalog) {
+                    catalog.reloadFromProject(projectConfig, getProjectDirectory());
+                    ensureValidPaletteSelections();
+                }
+                saveProjectIfBound();
+                if (toastMessage != null && !toastMessage.isEmpty()) showToast(toastMessage);
+            }
+        });
 
         this.level = LevelLoader.loadDefaultOrCreate();
         resetCameraToMapCenter();
@@ -726,16 +767,126 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
         showToast("Redo");
     }
 
+    private FileHandle getProjectDirectory() {
+        return (projectFile != null && projectFile.parent() != null) ? projectFile.parent() : Gdx.files.local(".");
+    }
+
+    private void saveProjectIfBound() {
+        if (projectFile != null) {
+            ProjectLoader.save(projectConfig, projectFile);
+        }
+    }
+
+    private void ensureValidPaletteSelections() {
+        if (catalog.getTile(selectedTileId) == null && catalog.getTiles().size > 0) {
+            selectedTileId = catalog.getTiles().first().id;
+        }
+        if (catalog.getProp(selectedPropId) == null && catalog.getProps().size > 0) {
+            selectedPropId = catalog.getProps().first().id;
+        }
+        if (catalog.getEntity(selectedEntityId) == null && catalog.getEntities().size > 0) {
+            selectedEntityId = catalog.getEntities().first().id;
+        }
+    }
+
+    private FileHandle resolveMapFile(String path) {
+        if (path == null || path.trim().isEmpty()) {
+            return Gdx.files.local(LevelLoader.DEFAULT_LEVEL_PATH);
+        }
+        File f = new File(path);
+        return f.isAbsolute() ? Gdx.files.absolute(path) : Gdx.files.local(path);
+    }
+
     private void saveCurrentLevel() {
-        FileHandle file = Gdx.files.local(currentFilePath);
+        FileHandle file = resolveMapFile(currentFilePath);
         LevelLoader.save(level, file);
         dirty = false;
-        showToast("Salvato: " + currentFilePath);
+        if (projectConfig != null) {
+            projectConfig.lastMapPath = ProjectLoader.toProjectRelativePath(getProjectDirectory(), file.file().getAbsolutePath());
+            saveProjectIfBound();
+        }
+        showToast("Salvato: " + file.name());
     }
 
     private void triggerExternalRun() {
         saveCurrentLevel();
-        showToast("Salvato! Run Command esterno in Fase 4");
+        if (projectConfig != null && projectConfig.runCommand != null && !projectConfig.runCommand.trim().isEmpty()) {
+            showToast("Salvato! Run Command pronto (esecuzione in Fase 4)");
+        } else {
+            showToast("Salvato! Configura Run Command in File > Project Settings");
+        }
+    }
+
+    private void openNewProjectDialog() {
+        String defaultPath = getProjectDirectory().child(ProjectLoader.DEFAULT_PROJECT_FILENAME).file().getAbsolutePath();
+        String chosen = FileDialogHelper.saveFile("New Project Workspace", defaultPath, "Editor Project (*.json)", "*.json");
+        if (chosen == null) return;
+        if (!chosen.toLowerCase().endsWith(".json")) chosen += ".json";
+        projectFile = Gdx.files.absolute(chosen);
+        String projName = projectFile.nameWithoutExtension().replace(".editor", "");
+        projectConfig = new ProjectConfig(projName.isEmpty() ? "My Project" : projName);
+        ProjectLoader.save(projectConfig, projectFile);
+        catalog.reloadFromProject(projectConfig, getProjectDirectory());
+        ensureValidPaletteSelections();
+        showToast("Nuovo progetto: " + projectConfig.projectName);
+    }
+
+    private void openExistingProjectDialog() {
+        String defaultPath = getProjectDirectory().file().getAbsolutePath();
+        String chosen = FileDialogHelper.openFile("Open Project Workspace", defaultPath, "Editor Project (*.json)", "*.json");
+        if (chosen == null) return;
+        projectFile = Gdx.files.absolute(chosen);
+        projectConfig = ProjectLoader.load(projectFile);
+        catalog.reloadFromProject(projectConfig, getProjectDirectory());
+        ensureValidPaletteSelections();
+        if (projectConfig.lastMapPath != null && !projectConfig.lastMapPath.trim().isEmpty()) {
+            FileHandle mapFh = ProjectLoader.resolveAssetPath(getProjectDirectory(), projectConfig.lastMapPath);
+            if (mapFh != null && mapFh.exists()) {
+                level = LevelLoader.load(mapFh);
+                currentFilePath = mapFh.file().getAbsolutePath();
+                undoStack.clear(); redoStack.clear(); clearSelection();
+                dirty = false;
+                resetCameraToMapCenter();
+            }
+        }
+        showToast("Progetto caricato: " + projectConfig.projectName);
+    }
+
+    private void saveProjectExplicit() {
+        if (projectFile == null) {
+            String defaultPath = getProjectDirectory().child(ProjectLoader.DEFAULT_PROJECT_FILENAME).file().getAbsolutePath();
+            String chosen = FileDialogHelper.saveFile("Save Project Workspace", defaultPath, "Editor Project (*.json)", "*.json");
+            if (chosen == null) return;
+            if (!chosen.toLowerCase().endsWith(".json")) chosen += ".json";
+            projectFile = Gdx.files.absolute(chosen);
+        }
+        ProjectLoader.save(projectConfig, projectFile);
+        showToast("Progetto salvato: " + projectFile.name());
+    }
+
+    private void openMapNativeDialog() {
+        String defaultDir = getProjectDirectory().file().getAbsolutePath();
+        String chosen = FileDialogHelper.openFile("Open Map JSON", defaultDir, "Level JSON (*.json)", "*.json");
+        if (chosen == null) return;
+        FileHandle fh = Gdx.files.absolute(chosen);
+        if (!fh.exists()) return;
+        level = LevelLoader.load(fh);
+        currentFilePath = fh.file().getAbsolutePath();
+        undoStack.clear(); redoStack.clear(); clearSelection();
+        dirty = false;
+        resetCameraToMapCenter();
+        showToast("Caricata mappa: " + fh.name());
+    }
+
+    private void saveMapAsNativeDialog() {
+        String defaultPath = resolveMapFile(currentFilePath).file().getAbsolutePath();
+        String chosen = FileDialogHelper.saveFile("Save Map As", defaultPath, "Level JSON (*.json)", "*.json");
+        if (chosen == null) return;
+        if (!chosen.toLowerCase().endsWith(".json")) chosen += ".json";
+        FileHandle fh = Gdx.files.absolute(chosen);
+        level.name = fh.nameWithoutExtension();
+        currentFilePath = fh.file().getAbsolutePath();
+        saveCurrentLevel();
     }
 
     private void showToast(String message) {
@@ -750,19 +901,22 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
     private void buildMenuBar() {
         if (ImGui.beginMainMenuBar()) {
             if (ImGui.beginMenu("File")) {
+                if (ImGui.menuItem("New Project...")) openNewProjectDialog();
+                if (ImGui.menuItem("Open Project...")) openExistingProjectDialog();
+                if (ImGui.menuItem("Save Project")) saveProjectExplicit();
+                if (ImGui.menuItem("Project Settings...")) assetModals.openProjectSettings();
+                ImGui.separator();
                 if (ImGui.menuItem("New Map...")) {
                     modalNameInput.set("new_level");
                     modalWidthInput.set(40);
                     modalHeightInput.set(30);
                     showNewMapPopup = true;
                 }
-                if (ImGui.menuItem("Open Map...")) showOpenMapPopup = true;
+                if (ImGui.menuItem("Open Map...")) openMapNativeDialog();
+                if (ImGui.menuItem("Open Map (Maps/)...")) showOpenMapPopup = true;
                 ImGui.separator();
                 if (ImGui.menuItem("Save", "Ctrl+S")) saveCurrentLevel();
-                if (ImGui.menuItem("Save As...")) {
-                    modalNameInput.set(level.name);
-                    showSaveAsPopup = true;
-                }
+                if (ImGui.menuItem("Save As...")) saveMapAsNativeDialog();
                 ImGui.separator();
                 if (ImGui.menuItem("Exit")) Gdx.app.exit();
                 ImGui.endMenu();
@@ -783,6 +937,18 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
                     showResizePopup = true;
                 }
                 if (ImGui.menuItem("Clear Active Layer")) clearActiveLayer();
+                ImGui.endMenu();
+            }
+
+            if (ImGui.beginMenu("Assets")) {
+                if (ImGui.menuItem("Import Tileset (PNG)...")) assetModals.openImportTileset(null);
+                if (ImGui.menuItem("Import Prop (PNG)...")) assetModals.openImportProp(null);
+                ImGui.separator();
+                if (ImGui.menuItem("Reload Project Assets")) {
+                    catalog.reloadFromProject(projectConfig, getProjectDirectory());
+                    ensureValidPaletteSelections();
+                    showToast("Asset ricaricati");
+                }
                 ImGui.endMenu();
             }
 
@@ -932,6 +1098,10 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
                 ImGui.popStyleColor(2);
             }
         }
+        ImGui.spacing();
+        if (ImGui.button("+ Import Tileset (PNG)##palImpTs", -1f, 24f)) {
+            assetModals.openImportTileset(null);
+        }
     }
 
     private void renderPropsPalette() {
@@ -964,12 +1134,16 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
                 ImGui.popStyleColor();
             }
         }
+        ImGui.spacing();
+        if (ImGui.button("+ Import Prop (PNG)##palImpPr", -1f, 24f)) {
+            assetModals.openImportProp(null);
+        }
     }
 
     private void renderEntitiesPalette() {
         Array<AssetCatalog.EntityDef> entities = catalog.getEntities();
-        int cols = 2;
-        float btnSize = computePaletteButtonSize(cols);
+        int cols = 3;
+        float btnSize = Math.min(computePaletteButtonSize(cols), 54f);
         for (int i = 0; i < entities.size; i++) {
             AssetCatalog.EntityDef def = entities.get(i);
             if (i % cols != 0) ImGui.sameLine();
@@ -1247,6 +1421,8 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
             if (ImGui.button("Annulla", 100f, 26f)) ImGui.closeCurrentPopup();
             ImGui.endPopup();
         }
+
+        assetModals.render();
     }
 
     private String sanitizeFileName(String raw) {
@@ -1298,7 +1474,46 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
     }
 
     @Override
+    public void openImportTilesetModal(String pngPath) {
+        assetModals.openImportTileset(pngPath);
+    }
+
+    @Override
+    public void confirmImportTileset() {
+        assetModals.confirmImportTilesetProgrammatic();
+    }
+
+    @Override
+    public void openImportPropModal(String pngPath) {
+        assetModals.openImportProp(pngPath);
+    }
+
+    @Override
+    public void confirmImportProp() {
+        assetModals.confirmImportPropProgrammatic();
+    }
+
+    @Override
+    public void openProjectSettingsModal() {
+        assetModals.openProjectSettings();
+    }
+
+    @Override
+    public void closeModals() {
+        assetModals.closeAll();
+    }
+
+    @Override
+    public void saveProjectTo(String path) {
+        if (path == null || path.trim().isEmpty()) return;
+        projectFile = Gdx.files.absolute(path.trim());
+        ProjectLoader.save(projectConfig, projectFile);
+        showToast("Progetto salvato: " + projectFile.name());
+    }
+
+    @Override
     public void dispose() {
+        assetModals.dispose();
         batch.dispose();
         shapeRenderer.dispose();
         catalog.dispose();
