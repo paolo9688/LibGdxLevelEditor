@@ -44,6 +44,11 @@ public class QaCaptureHelper {
         default void addEntityTemplate(String name, String hexColor, String shape, String propsSpec) {}
         default void selectFirstEntity() {}
         default void setSelectedEntityProperty(String key, String value) {}
+
+        // Fase 4 — External Play / Run Command
+        default void setRunCommand(String command) {}
+        default void triggerRunCommand() {}
+        default void closeRunConsole() {}
     }
 
     private final Deque<String> actionQueue = new ArrayDeque<>();
@@ -141,6 +146,12 @@ public class QaCaptureHelper {
             if (eq > 0) {
                 actions.setSelectedEntityProperty(kv.substring(0, eq).trim(), kv.substring(eq + 1).trim());
             }
+        } else if (upper.startsWith("SET_RUN_CMD:")) {
+            actions.setRunCommand(cmd.substring(12).trim());
+        } else if ("TRIGGER_RUN".equals(upper)) {
+            actions.triggerRunCommand();
+        } else if ("CLOSE_RUN_CONSOLE".equals(upper)) {
+            actions.closeRunConsole();
         } else if ("QUIT".equals(upper)) {
             Gdx.app.log("QA_CAPTURE", "Sequenza QA completata. Chiusura pulita.");
             Gdx.app.exit();

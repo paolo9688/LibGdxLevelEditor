@@ -51,13 +51,13 @@ L'interfaccia utilizza **Dear ImGui** (`imgui-java`) con tema *Warm Dark Charcoa
 - [x] **File Picker nativo (`TinyFileDialogs` LWJGL3)**: importare qualsiasi `.png` dal disco come **Tileset** (slicing automatico in griglia `16x16`, `32x32`, ecc.) o come **Prop** (con editor rettangolo collider).
 
 ### Fase 3 — Layer Dinamici & Entity Template
-- [ ] Layer dinamici creabili, rinominabili, riordinabili ed eliminabili (`Tile Layer`, `Prop Layer`, `Collision Layer`, `Entity Layer`).
-- [ ] **Entity Templates** configurabili dall'utente (nome, icona/colore, proprietà custom chiave-valore modificabili nell'Inspector).
+- [x] Layer dinamici creabili, rinominabili, riordinabili ed eliminabili (`Tile Layer`, `Prop Layer`, `Collision Layer`, `Entity Layer`).
+- [x] **Entity Templates** configurabili dall'utente (nome, icona/colore, proprietà custom chiave-valore modificabili nell'Inspector).
 
 ### Fase 4 — Strumenti Avanzati, Play Test Esterno & Distribuzione
-- [ ] **Run Command esterno (`F5`)**: salva il JSON ed esegue il comando configurato per testare subito la mappa nel gioco target.
-- [ ] **Runtime Helper Java (`LevelLoader`)**: classe leggera senza dipendenze da ImGui da copiare o importare in qualsiasi progetto LibGDX (incluso `NewRPG`).
-- [ ] **Build Standalone**: pacchettizzazione `.jar` / `.exe` / `.app` avviabile con doppio click.
+- [x] **Run Command esterno (`F5`)**: salva il JSON ed esegue il comando configurato per testare subito la mappa nel gioco target.
+- [x] **Runtime Helper Java (`LevelRuntimeHelper`)**: classe leggera senza dipendenze da ImGui da copiare o importare in qualsiasi progetto LibGDX (incluso `NewRPG`).
+- [x] **Build Standalone**: pacchettizzazione `.jar` / `.exe` / `.app` avviabile con doppio click.
 
 ---
 
