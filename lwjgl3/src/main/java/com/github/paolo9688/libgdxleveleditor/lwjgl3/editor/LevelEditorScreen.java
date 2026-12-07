@@ -1562,9 +1562,9 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
 
         float winW = Gdx.graphics.getWidth();
         float winH = Gdx.graphics.getHeight();
-        float panelW = Math.min(580f, Math.max(360f, winW - SIDEBAR_WIDTH - 40f));
-        float panelH = 195f;
-        ImGui.setNextWindowPos(SIDEBAR_WIDTH + 14f, winH - 14f, ImGuiCond.FirstUseEver, 0f, 1f);
+        float panelW = Math.min(620f, Math.max(380f, winW - SIDEBAR_WIDTH - 40f));
+        float panelH = 210f;
+        ImGui.setNextWindowPos(SIDEBAR_WIDTH + 14f, winH - 46f, ImGuiCond.FirstUseEver, 0f, 1f);
         ImGui.setNextWindowSize(panelW, panelH, ImGuiCond.FirstUseEver);
         ImGui.setNextWindowBgAlpha(0.95f);
 
@@ -1601,7 +1601,7 @@ public class LevelEditorScreen extends ScreenAdapter implements QaCaptureHelper.
                     ImGui.textDisabled("Nessun output ancora. Premi F5 o Run per avviare il comando esterno.");
                 } else {
                     for (int i = 0; i < lines.size(); i++) {
-                        ImGui.textUnformatted(lines.get(i));
+                        ImGui.textWrapped(lines.get(i));
                     }
                     if (ImGui.getScrollY() >= ImGui.getScrollMaxY() - 20f) {
                         ImGui.setScrollHereY(1.0f);
